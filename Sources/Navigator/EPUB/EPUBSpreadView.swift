@@ -56,7 +56,14 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     let animatedLoad: Bool
 
     weak var activityIndicatorView: UIActivityIndicatorView?
-    private var activityIndicatorStopWorkItem: DispatchWorkItem?
+    /// Stops the spinner of a spread that never begins loading.
+    private lazy var activityIndicatorTimeout = LoadingIndicatorTimeout { [weak self] in
+        guard let self else {
+            return
+        }
+        trace("stopping activity indicator because spread \(spread.first.link.href) did not load")
+        activityIndicatorView?.stopAnimating()
+    }
 
     /// Whether the loading spinner turns (`EPUBNavigatorViewController.animatesLoadingIndicator`). Off, it is paused
     /// where it stands: its layer's clock stops, so it draws no frame, but it still starts and stops with the load
@@ -420,7 +427,9 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         }
     }
 
-    private func spreadLoadDidStart(_ body: Any) {}
+    private func spreadLoadDidStart(_ body: Any) {
+        activityIndicatorTimeout.loadDidStart()
+    }
 
     /// Called by the javascript code when the spread contents is fully loaded.
     /// The JS message `spreadLoaded` needs to be emitted by a subclass script, EPUBSpreadView's scripts don't.
@@ -468,7 +477,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 
     func showSpread() {
         activityIndicatorView?.stopAnimating()
-        activityIndicatorStopWorkItem?.cancel()
+        activityIndicatorTimeout.spreadDidShow()
         UIView.animate(withDuration: animatedLoad ? 0.3 : 0, animations: {
             self.scrollView.alpha = 1
         })
@@ -679,7 +688,7 @@ extension EPUBSpreadView: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        setNeedsStopActivityIndicator()
+        activityIndicatorTimeout.navigationDidFinish()
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -752,39 +761,6 @@ private extension EPUBSpreadView {
         refreshActivityIndicator()
     }
 
-    private func setNeedsStopActivityIndicator() {
-        guard activityIndicatorStopWorkItem == nil else {
-            return
-        }
-
-        activityIndicatorStopWorkItem = DispatchWorkItem { [weak self] in
-            defer {
-                self?.activityIndicatorStopWorkItem = nil
-            }
-
-            guard
-                let self = self,
-                let workItem = activityIndicatorStopWorkItem,
-                !workItem.isCancelled
-            else {
-                return
-            }
-
-            trace("stopping activity indicator because spread \(spread.first.link.href) did not load")
-            activityIndicatorView?.stopAnimating()
-        }
-
-        // If the spread doesn't begin loading within 2 seconds it means that we
-        // likely encountered an error. In that case the work item we
-        // schedule below will stop the activity indicator.
-        // If the spread begins to load it will send a `spreadLoadStart` JS
-        // event which will cancel the work item being scheduled here.
-        trace("scheduling activity indicator stop")
-        DispatchQueue.main.asyncAfter(
-            deadline: .now() + 2,
-            execute: activityIndicatorStopWorkItem!
-        )
-    }
 }
 
 /// Produced by gestures.js
