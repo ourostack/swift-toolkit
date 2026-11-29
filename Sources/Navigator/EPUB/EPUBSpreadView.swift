@@ -760,7 +760,6 @@ private extension EPUBSpreadView {
         // A new spinner turns only while it may be seen.
         refreshActivityIndicator()
     }
-
 }
 
 /// Produced by gestures.js

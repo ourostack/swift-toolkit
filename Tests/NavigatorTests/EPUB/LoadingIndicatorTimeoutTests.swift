@@ -12,8 +12,14 @@ import Testing
     /// Holds what the timeout scheduled, so a test runs it as if its delay had passed.
     final class Clock {
         var items: [(TimeInterval, DispatchWorkItem)] = []
-        func schedule(_ delay: TimeInterval, _ item: DispatchWorkItem) { items.append((delay, item)) }
-        func pass() { items.forEach { $0.1.perform() } }
+
+        func schedule(_ delay: TimeInterval, _ item: DispatchWorkItem) {
+            items.append((delay, item))
+        }
+
+        func pass() {
+            items.forEach { $0.1.perform() }
+        }
     }
 
     @Test func aSpreadStillLoadingPastTheDelayKeepsItsSpinner() {
