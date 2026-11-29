@@ -83,9 +83,12 @@ jobs:
           # Preload the list of simulator for xcodebuild. The workflow is flaky without it.
           xcrun simctl list
       - name: Check Playground project is up-to-date
+        # The cache's first lines record the xcodegen version that wrote it. Homebrew installs the newest, so the
+        # version line differs whenever xcodegen releases (2.46.0 committed, 2.49.0 installed: red on every run from
+        # 2026-11-08 on). The check is that the project spec is current, so it ignores a changed version line.
         run: |
           make playground
-          git diff --exit-code Playground/.xcodegen
+          git diff --exit-code -I '^[0-9]+\.[0-9]+\.[0-9]+$' Playground/.xcodegen
       - name: Build
         run: |
           set -eo pipefail
@@ -172,6 +175,11 @@ jobs:
           brew install xcodegen
           # Preload the list of simulator for xcodebuild. The workflow is flaky without it.
           xcrun simctl list
+      # The test app resolves the toolkit by URL at this run's commit, so it must be this repository's URL: a fork's
+      # commits don't exist upstream ("could not find the commit ... in https://github.com/readium/swift-toolkit.git",
+      # red on every run of the ourostack fork).
+      - name: Resolve the toolkit from this repository
+        run: sed -i '' -e "s|https://github.com/readium/swift-toolkit.git|$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git|" Integrations/SPM/project.yml Integrations/SPM/project+lcp.yml
       - name: Generate project
         run: make spm lcp=${{ secrets.LCP_URL_SPM }} commit=$commit_sha
       - name: Build
