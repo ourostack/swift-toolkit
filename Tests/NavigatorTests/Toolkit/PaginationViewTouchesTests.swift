@@ -15,7 +15,9 @@ import UIKit
 @MainActor struct PaginationViewTouchesTests {
     /// Stands in for a page's web view, which takes first responder for the keyboard.
     final class Page: UIView {
-        override var canBecomeFirstResponder: Bool { true }
+        override var canBecomeFirstResponder: Bool {
+            true
+        }
     }
 
     private func pagination() -> (UIWindow, PaginationView, Page) {

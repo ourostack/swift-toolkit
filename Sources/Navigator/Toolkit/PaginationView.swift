@@ -98,9 +98,15 @@ final class PaginationView: UIView, Loggable {
     /// animation.
     private var isAnimatingContentOffset = false
 
-    /// Keeps touches from the page views while the navigator moves.
-    var blocksTouches = false {
-        didSet { isUserInteractionEnabled = !blocksTouches }
+    /// Keeps touches from the page views while the navigator moves. Shutting
+    /// off `isUserInteractionEnabled` would do it too, but it also takes first
+    /// responder from the page's web view, and turning it back on hands it
+    /// back: each change reloads the keyboard's input views on the main
+    /// thread. Here no touch reaches the pages, and first responder stays put.
+    var blocksTouches = false
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        blocksTouches ? nil : super.hitTest(point, with: event)
     }
 
     /// Allows the scroll view to scroll.
