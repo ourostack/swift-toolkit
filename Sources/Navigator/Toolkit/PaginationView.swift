@@ -98,6 +98,11 @@ final class PaginationView: UIView, Loggable {
     /// animation.
     private var isAnimatingContentOffset = false
 
+    /// Keeps touches from the page views while the navigator moves.
+    var blocksTouches = false {
+        didSet { isUserInteractionEnabled = !blocksTouches }
+    }
+
     /// Allows the scroll view to scroll.
     var isScrollEnabled: Bool {
         didSet { scrollView.isScrollEnabled = isScrollEnabled }
