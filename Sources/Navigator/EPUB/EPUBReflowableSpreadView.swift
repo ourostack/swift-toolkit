@@ -35,6 +35,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
 
     override func clear() {
         super.clear()
+        endHold(stop: "cleared")
 
         // Clean up go to continuations.
         for continuation in goToContinuations {
@@ -158,6 +159,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
 
         let location = pendingLocation
         await go(to: location.location, animated: location.animated)
+        if case .end = location.location { holdEndThroughLateLayout() }
 
         // The rendering is sometimes very slow. So in case we don't show the first page of the resource, we add
         // a generous delay before showing the spread again.
@@ -166,6 +168,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     }
 
     override func go(to direction: EPUBSpreadView.Direction, options: NavigatorGoOptions) async -> Bool {
+        endHold(stop: "a turn")
         guard !viewModel.scroll else {
             return await super.go(to: direction, options: options)
         }
@@ -218,6 +221,78 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         return true
     }
 
+    override func userDidInteract() {
+        endHold(stop: "the user")
+    }
+
+    // MARK: - Holding the end through a late layout
+
+    /// The longest a load that went to the end of the resource is kept there while its layout still grows.
+    static let endHoldLimit: TimeInterval = 4
+    private static let endHoldPoll: TimeInterval = 0.1
+
+    private var endHolding: Task<Void, Never>?
+
+    /// A load sent to the end of the resource (navigating backward across resources) scrolls there once, a fixed
+    /// 0.2 s after the load (`spreadDidLoad`). On a slow device the columns can still be laying out then, and the end
+    /// is the first page: the user turned back into the previous resource and landed on its start. While the content
+    /// keeps changing size and nothing else has moved the page, this goes to the end again. It gives way at once to
+    /// the user (a touch, a drag, a key, a pointer event), to any turn or move, to a change of the view's size (a
+    /// rotation's relayout is someone else's), and stops after `endHoldLimit` whatever the layout does.
+    private func holdEndThroughLateLayout() {
+        endHolding?.cancel()
+        guard !viewModel.scroll else {
+            endHolding = nil
+            return
+        }
+        endHolding = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let started = Date()
+            let size = bounds.size
+            var width = scrollView.contentSize.width
+            var offset = scrollView.contentOffset.x
+            var held = 0
+            // Polls after a scroll of ours during which the page may still be moving there.
+            var settling = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(seconds: Self.endHoldPoll)
+                guard !Task.isCancelled else { return }
+                guard isSpreadLoaded, bounds.size == size else { return endHold(stop: "the view changed size", held: held) }
+                if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating {
+                    return endHold(stop: "the user", held: held)
+                }
+                let x = scrollView.contentOffset.x
+                if settling > 0 {
+                    settling -= 1
+                    offset = x
+                } else if x != offset {
+                    return endHold(stop: "the page moved", held: held)
+                }
+                let w = scrollView.contentSize.width
+                if w != width {
+                    width = w
+                    held += 1
+                    log(.info, "end hold: the content laid out to \(Int(w)) pt after the load went to the end; to the end again (\(held))")
+                    _ = await scroll(toProgression: 1, animated: false)
+                    guard !Task.isCancelled else { return }
+                    settling = 3
+                }
+                if Date().timeIntervalSince(started) >= Self.endHoldLimit {
+                    return endHold(stop: "its limit of \(Self.endHoldLimit) s", held: held)
+                }
+            }
+        }
+    }
+
+    private func endHold(stop reason: String, held: Int = 0) {
+        guard let holding = endHolding else { return }
+        endHolding = nil
+        holding.cancel()
+        if held > 0 || reason.hasPrefix("its limit") {
+            log(.info, "end hold: stopped by \(reason) after going to the end again \(held) times")
+        }
+    }
+
     private struct PendingLocation {
         var location: PageLocation
         var animated: Bool
@@ -227,6 +302,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     private var pendingLocation: PendingLocation = .init(location: .start, animated: false)
 
     override func go(to location: PageLocation, animated: Bool) async {
+        if endHolding != nil { endHold(stop: "a move") }
         guard isSpreadLoaded else {
             // Delays moving to the location until the document is loaded.
             pendingLocation = PendingLocation(location: location, animated: animated)

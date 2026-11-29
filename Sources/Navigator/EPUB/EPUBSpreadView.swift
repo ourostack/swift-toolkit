@@ -233,6 +233,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     /// If the JS indicates the tap is being handled within the webview, don't take action,
     /// just save the tap data for use by webView(_ webView:decidePolicyFor:decisionHandler:)
     private func didTap(_ data: Any) {
+        userDidInteract()
         guard let clickEvent = ClickEvent(json: data) else {
             return
         }
@@ -241,6 +242,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 
     /// Called from the JS code when receiving a pointer event.
     private func didReceivePointerEvent(_ data: Any) {
+        userDidInteract()
         guard
             let json = data as? [String: Any],
             // FIXME: Really needed?
@@ -377,6 +379,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 
     override open func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
+        userDidInteract()
         on(.down, touches: touches, event: event)
     }
 
@@ -424,6 +427,10 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 
     /// To be overriden to customize the behavior after the spread is loaded.
     func spreadDidLoad() async {}
+
+    /// The user touched the spread, dragged it, pressed a key or sent a pointer event: anything the spread does to
+    /// the page on its own gives way to him. To be overridden in subclasses.
+    func userDidInteract() {}
 
     private let onSpreadLoadedCallbacks = CompletionList()
 
@@ -590,6 +597,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     }
 
     private func didReceiveKeyEvent(_ event: Any) {
+        userDidInteract()
         guard
             let dict = event as? [String: Any],
             let keyEvent = KeyEvent(dict: dict)
@@ -693,6 +701,7 @@ extension EPUBSpreadView: UIScrollViewDelegate {
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        userDidInteract()
         webView.clearSelection()
     }
 
