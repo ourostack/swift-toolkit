@@ -637,6 +637,20 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         on(.loaded)
     }
 
+    /// Whether the spinner of a spread still loading turns. Set it to false while nobody can see the navigator's view
+    /// (one laid out off screen, or under another view): a spinner there still animates for as long as the spread
+    /// loads, which is for good when it never does. Off, each spinner is paused, not removed: it draws no frame, but
+    /// it starts and stops with its spread's load as before, so `isAnimating` still says the spread is loading. Set
+    /// back to true, they turn again.
+    public var animatesLoadingIndicator = true {
+        didSet {
+            guard animatesLoadingIndicator != oldValue else { return }
+            for case let (_, spreadView as EPUBSpreadView) in paginationView?.loadedViews ?? [:] {
+                spreadView.animatesLoadingIndicator = animatesLoadingIndicator
+            }
+        }
+    }
+
     private func loadedSpreadViewForHREF<T: URLConvertible>(_ href: T) -> EPUBSpreadView? {
         guard
             let loadedViews = paginationView?.loadedViews,
@@ -1260,6 +1274,7 @@ extension EPUBNavigatorViewController: PaginationViewDelegate {
             animatedLoad: false
         )
         spreadView.delegate = self
+        spreadView.animatesLoadingIndicator = animatesLoadingIndicator
 
         let userContentController = spreadView.webView.configuration.userContentController
         delegate?.navigator(self, setupUserScripts: userContentController)

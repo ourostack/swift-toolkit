@@ -58,6 +58,17 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     weak var activityIndicatorView: UIActivityIndicatorView?
     private var activityIndicatorStopWorkItem: DispatchWorkItem?
 
+    /// Whether the loading spinner turns (`EPUBNavigatorViewController.animatesLoadingIndicator`). Off, it is paused
+    /// where it stands: its layer's clock stops, so it draws no frame, but it still starts and stops with the load
+    /// and `isAnimating` still says the spread is loading. On again, it turns.
+    var animatesLoadingIndicator = true {
+        didSet { refreshActivityIndicator() }
+    }
+
+    private func refreshActivityIndicator() {
+        activityIndicatorView?.layer.speed = animatesLoadingIndicator ? 1 : 0
+    }
+
     private(set) var isSpreadLoaded = false
     private var spreadLoadTask: Task<Void, Never>?
 
@@ -737,6 +748,8 @@ private extension EPUBSpreadView {
 
         activityIndicatorView?.removeFromSuperview()
         activityIndicatorView = addCenteredActivityIndicator(color: color)
+        // A new spinner turns only while it may be seen.
+        refreshActivityIndicator()
     }
 
     private func setNeedsStopActivityIndicator() {
