@@ -277,8 +277,17 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
                 if settling > 0 {
                     settling -= 1
                     offset = x
-                } else if x != offset {
+                } else if EndHoldMove.isSomeoneElses(
+                    from: offset,
+                    to: x,
+                    contentWidth: scrollView.contentSize.width,
+                    viewWidth: scrollView.bounds.width,
+                    rtl: viewModel.readingProgression == .rtl
+                ) {
                     return endHold(stop: "the page moving from \(Int(offset)) to \(Int(x)) pt")
+                } else {
+                    // Unmoved, or its own scroll to the end arriving (`EndHoldMove`).
+                    offset = x
                 }
                 let w = scrollView.contentSize.width
                 if w != width {

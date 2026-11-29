@@ -13,6 +13,8 @@ import CoreGraphics
 enum EndHoldMove {
     /// Whether the page moving from `offset` to `x` is someone else's move: a move anywhere but the resource's end.
     static func isSomeoneElses(from offset: CGFloat, to x: CGFloat, contentWidth: CGFloat, viewWidth: CGFloat, rtl: Bool) -> Bool {
-        x != offset
+        guard x != offset else { return false }
+        let end = rtl ? 0 : max(0, contentWidth - viewWidth)
+        return abs(x - end) > 1
     }
 }
