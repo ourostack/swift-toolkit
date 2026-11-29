@@ -157,6 +157,10 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         // 0.2 seconds seems like a good value for it to work on an iPhone 5s.
         try? await Task.sleep(seconds: 0.2)
 
+        // WebKit's first layout can be stale, and the next change to the body would move the words under the place
+        // gone to: it is laid out again first (`LayoutSettle`).
+        await evaluateScript(LayoutSettle.script)
+
         let location = pendingLocation
         await go(to: location.location, animated: location.animated)
         if case .end = location.location { holdEndThroughLateLayout() }

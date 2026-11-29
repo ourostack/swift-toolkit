@@ -14,5 +14,16 @@ import Foundation
 /// place it goes to is measured on the layout the reader keeps.
 enum LayoutSettle {
     /// Adds an empty element to the body, forces a layout, and takes it away. True once done.
-    static let script = "true"
+    static let script = """
+    (function () {
+      if (!document.body) { return false; }
+      const nudge = document.createElement("div");
+      nudge.style.cssText = "position: absolute; width: 0; height: 0; pointer-events: none;";
+      document.body.appendChild(nudge);
+      void document.body.offsetHeight;
+      nudge.remove();
+      void document.body.offsetHeight;
+      return true;
+    })();
+    """
 }
