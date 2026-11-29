@@ -69,5 +69,4 @@ import WebKit
         #expect(removed == 1, "the element added to lay the resource out again was left in the body")
         #expect(after == before, "the body isn't as it was")
     }
-
 }
