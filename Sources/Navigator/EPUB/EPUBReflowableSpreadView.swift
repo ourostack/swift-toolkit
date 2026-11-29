@@ -236,6 +236,10 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     private static let endHoldPoll: TimeInterval = 0.1
 
     private var endHolding: Task<Void, Never>?
+    /// When the running hold started, and how many times it went to the end again: for the log line that says why
+    /// it stopped.
+    private var endHoldStarted: Date?
+    private var endHoldCount = 0
 
     /// A load sent to the end of the resource (navigating backward across resources) scrolls there once, a fixed
     /// 0.2 s after the load (`spreadDidLoad`). On a slow device the columns can still be laying out then, and the end
@@ -249,9 +253,12 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             endHolding = nil
             return
         }
+        let started = Date()
+        endHoldStarted = started
+        endHoldCount = 0
+        log(.info, "end hold: started in \(spread.first.link.href) at \(Int(scrollView.contentOffset.x)) of \(Int(scrollView.contentSize.width)) pt, \(Int(bounds.width)) pt wide")
         endHolding = Task { @MainActor [weak self] in
             guard let self else { return }
-            let started = Date()
             let size = bounds.size
             var width = scrollView.contentSize.width
             var offset = scrollView.contentOffset.x
@@ -261,40 +268,43 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             while !Task.isCancelled {
                 try? await Task.sleep(seconds: Self.endHoldPoll)
                 guard !Task.isCancelled else { return }
-                guard isSpreadLoaded, bounds.size == size else { return endHold(stop: "the view changed size", held: held) }
+                guard isSpreadLoaded else { return endHold(stop: "the spread unloading") }
+                guard bounds.size == size else { return endHold(stop: "the view changed size") }
                 if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating {
-                    return endHold(stop: "the user", held: held)
+                    return endHold(stop: "the user")
                 }
                 let x = scrollView.contentOffset.x
                 if settling > 0 {
                     settling -= 1
                     offset = x
                 } else if x != offset {
-                    return endHold(stop: "the page moved", held: held)
+                    return endHold(stop: "the page moving from \(Int(offset)) to \(Int(x)) pt")
                 }
                 let w = scrollView.contentSize.width
                 if w != width {
                     width = w
                     held += 1
+                    endHoldCount = held
                     log(.info, "end hold: the content laid out to \(Int(w)) pt after the load went to the end; to the end again (\(held))")
                     _ = await scroll(toProgression: 1, animated: false)
                     guard !Task.isCancelled else { return }
                     settling = 3
                 }
                 if Date().timeIntervalSince(started) >= Self.endHoldLimit {
-                    return endHold(stop: "its limit of \(Self.endHoldLimit) s", held: held)
+                    return endHold(stop: "its limit of \(Self.endHoldLimit) s")
                 }
             }
         }
     }
 
-    private func endHold(stop reason: String, held: Int = 0) {
+    /// Stops the running hold, if any, and logs why, with where the page is and how long it held.
+    private func endHold(stop reason: String) {
         guard let holding = endHolding else { return }
         endHolding = nil
         holding.cancel()
-        if held > 0 || reason.hasPrefix("its limit") {
-            log(.info, "end hold: stopped by \(reason) after going to the end again \(held) times")
-        }
+        let held = endHoldStarted.map { Int(Date().timeIntervalSince($0) * 1000) } ?? -1
+        log(.info, "end hold: stopped by \(reason) after \(held) ms in \(spread.first.link.href), at \(Int(scrollView.contentOffset.x)) of \(Int(scrollView.contentSize.width)) pt, having gone to the end again \(endHoldCount) times")
+        endHoldStarted = nil
     }
 
     private struct PendingLocation {
