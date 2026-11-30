@@ -118,6 +118,59 @@ import WebKit
         #expect(end.nativeX == end.x, "the scroll view is at \(end.nativeX), the page at \(end.x)")
     }
 
+    /// The scroll view can move the page back after the snap above: its content size still had the odd layout's
+    /// width, so it clamped the snapped offset to that layout's end and sent the page that offset, half a screen short
+    /// (EndSnapTests probe, swift-toolkit run 46516088142: snapped to 1200, moved back to 1000, then snapped to 800).
+    /// When the script next looks at the layout, a page left inside its last screen goes to the last screen.
+    @Test func aPageMovedBackInsideItsLastScreenGoesToTheLastScreenWhenTheLayoutIsLookedAtAgain() async throws {
+        let (web, loaded) = await load()
+        defer { withExtendedLifetime(loaded) {} }
+        _ = try await settled(web)
+        _ = try await web.evaluateJavaScript("""
+        for (var i = 0; i < 4; i++) { var c = document.createElement('div'); c.className = 'col'; document.body.appendChild(c); }
+        true
+        """)
+        let grown = try await settled(web)
+        try #require(grown.width == 1600)
+
+        // Half a screen short of the end, as the scroll view left it, and the body's size changes in the same turn, so
+        // the script looks at the layout again (its ResizeObserver).
+        _ = try await web.evaluateJavaScript("""
+        document.scrollingElement.scrollLeft = 1000;
+        document.body.style.paddingRight = '1px';
+        true
+        """)
+
+        let end = try await settled(web)
+        try #require(end.width == 1600, "the body's padding changed the layout")
+        #expect(end.x == 1200, "the page snapped to \(end.x) of \(end.width) pt, not to its last screen")
+        #expect(end.nativeX == end.x, "the scroll view is at \(end.nativeX), the page at \(end.x)")
+    }
+
+    /// A page off a boundary on an earlier screen still snaps back to the start of that screen.
+    @Test func aPageOffABoundaryOnAnEarlierScreenSnapsToItsStart() async throws {
+        let (web, loaded) = await load()
+        defer { withExtendedLifetime(loaded) {} }
+        _ = try await settled(web)
+        _ = try await web.evaluateJavaScript("""
+        for (var i = 0; i < 4; i++) { var c = document.createElement('div'); c.className = 'col'; document.body.appendChild(c); }
+        true
+        """)
+        let grown = try await settled(web)
+        try #require(grown.width == 1600)
+
+        _ = try await web.evaluateJavaScript("""
+        document.scrollingElement.scrollLeft = 600;
+        document.body.style.paddingRight = '1px';
+        true
+        """)
+
+        let end = try await settled(web)
+        try #require(end.width == 1600, "the body's padding changed the layout")
+        #expect(end.x == 400)
+        #expect(end.nativeX == end.x)
+    }
+
     @Test func aPageOnAnEarlierScreenStaysThereWhenTheLayoutGrows() async throws {
         let (web, loaded) = await load()
         defer { withExtendedLifetime(loaded) {} }
