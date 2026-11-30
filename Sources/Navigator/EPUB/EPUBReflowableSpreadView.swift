@@ -260,11 +260,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         endHolding = Task { @MainActor [weak self] in
             guard let self else { return }
             let size = bounds.size
-            var width = scrollView.contentSize.width
-            var offset = scrollView.contentOffset.x
+            var step = EndHoldStep(width: scrollView.contentSize.width, offset: scrollView.contentOffset.x)
             var held = 0
-            // Polls after a scroll of ours during which the page may still be moving there.
-            var settling = 0
             while !Task.isCancelled {
                 try? await Task.sleep(seconds: Self.endHoldPoll)
                 guard !Task.isCancelled else { return }
@@ -274,50 +271,47 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
                     return endHold(stop: "the user")
                 }
                 let x = scrollView.contentOffset.x
-                if settling > 0 {
-                    settling -= 1
-                    offset = x
-                } else if EndHoldMove.isSomeoneElses(
-                    from: offset,
-                    to: x,
-                    contentWidth: scrollView.contentSize.width,
-                    viewWidth: scrollView.bounds.width,
-                    rtl: viewModel.readingProgression == .rtl
-                ) {
-                    return endHold(stop: "the page moving from \(Int(offset)) to \(Int(x)) pt")
-                } else {
-                    // Unmoved, or its own scroll to the end arriving (`EndHoldMove`).
-                    offset = x
-                }
                 let w = scrollView.contentSize.width
-                let rtl = viewModel.readingProgression == .rtl
-                if w != width {
-                    width = w
+                switch step.next(
+                    x: x,
+                    contentWidth: w,
+                    viewWidth: scrollView.bounds.width,
+                    rtl: viewModel.readingProgression == .rtl,
+                    elapsed: Date().timeIntervalSince(started),
+                    limit: Self.endHoldLimit
+                ) {
+                case .wait:
+                    break
+                case .scrollToTheEnd:
                     held += 1
                     endHoldCount = held
                     log(.info, "end hold: the content laid out to \(Int(w)) pt after the load went to the end; to the end again (\(held))")
                     _ = await scroll(toProgression: 1, animated: false)
                     guard !Task.isCancelled else { return }
                     await logPageWidths("after its scroll to the end (\(held))")
-                    guard !Task.isCancelled else { return }
-                    settling = 3
-                } else if settling == 0, EndHoldMove.needsTheEnd(at: x, contentWidth: w, viewWidth: scrollView.bounds.width, rtl: rtl) {
+                case let .putAtTheEnd(end):
                     // Its scroll to the end settled short of it: the page stayed where the old end was (gatefold's
                     // CI, 7 of 28 runs). Put there by the scroll view, which knows the content's new width.
                     held += 1
                     endHoldCount = held
-                    let end = rtl ? 0 : max(0, w - scrollView.bounds.width)
                     log(.info, "end hold: the page stayed at \(Int(x)) of \(Int(w)) pt, short of the end; put at \(Int(end)) (\(held))")
-                    await logPageWidths("before it is put at the end (\(held))")
-                    guard !Task.isCancelled else { return }
-                    scrollView.setContentOffset(CGPoint(x: end, y: scrollView.contentOffset.y), animated: false)
-                    settling = 3
-                }
-                if Date().timeIntervalSince(started) >= Self.endHoldLimit {
-                    return endHold(stop: "its limit of \(Self.endHoldLimit) s")
+                    putAtTheEnd(end)
+                    await logPageWidths("after it was put at the end (\(held))")
+                case let .stop(reason):
+                    return endHold(stop: reason)
+                case let .putAtTheEndAndStop(end, reason):
+                    held += 1
+                    endHoldCount = held
+                    log(.info, "end hold: the limit ran out with the page at \(Int(x)) of \(Int(w)) pt, short of the end; put at \(Int(end)) (\(held))")
+                    putAtTheEnd(end)
+                    return endHold(stop: reason)
                 }
             }
         }
+    }
+
+    private func putAtTheEnd(_ end: CGFloat) {
+        scrollView.setContentOffset(CGPoint(x: end, y: scrollView.contentOffset.y), animated: false)
     }
 
     /// The page's width and offset as its script sees them, beside the scroll view's: whether a scroll to the end

@@ -45,7 +45,12 @@ struct EndHoldStep {
         }
         offset = x
         if elapsed >= limit {
-            return .stop("its limit of \(limit) s")
+            // Even while its own scroll is settling: one that clamped to a layout the page's script hadn't caught up
+            // with would otherwise be left there (gatefold run 46354781409, 34400 of 37152).
+            guard EndHoldMove.needsTheEnd(at: x, contentWidth: contentWidth, viewWidth: viewWidth, rtl: rtl) else {
+                return .stop("its limit of \(limit) s")
+            }
+            return .putAtTheEndAndStop(Self.end(contentWidth: contentWidth, viewWidth: viewWidth, rtl: rtl), "its limit of \(limit) s")
         }
         if contentWidth != width {
             width = contentWidth
