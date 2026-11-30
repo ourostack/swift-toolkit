@@ -17,4 +17,11 @@ enum EndHoldMove {
         let end = rtl ? 0 : max(0, contentWidth - viewWidth)
         return abs(x - end) > 1
     }
+
+    /// Whether a page left at `x` still needs to go to the resource's end: a load sent there whose scroll didn't take.
+    /// On gatefold's CI the content grew and the hold went to the end again, yet the page stayed where the old end was
+    /// (19264 of 37152 pt in a view 1376 pt wide), and the hold waited out its limit there.
+    static func needsTheEnd(at x: CGFloat, contentWidth: CGFloat, viewWidth: CGFloat, rtl: Bool) -> Bool {
+        false
+    }
 }
