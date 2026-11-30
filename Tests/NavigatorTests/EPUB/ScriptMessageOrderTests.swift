@@ -68,9 +68,10 @@ final class ScriptMessageOrderTests: XCTestCase {
         return webView
     }
 
-    /// The first web view of a test run: its page never finished loading within 60 s on CI's simulator (runs
-    /// 46355433066 and 46356949492), whichever test made it. One throwaway page goes first, so each test's own pages
-    /// load in a warm WebKit.
+    /// The first web view after CI's simulator boots took 9.5 to 56 s to load its page: WebKit's page, GPU and
+    /// networking processes each took 11 to 15 s to launch, and the scheme handler was asked for the page only after
+    /// them (runs 46360160297 and 46361844438; 60 s was not enough in run 46356949492, nor 10 s in run 46355433066).
+    /// One throwaway page goes first, so each test's own pages load in a warm WebKit.
     private static var warmed = false
 
     override func setUp() {
