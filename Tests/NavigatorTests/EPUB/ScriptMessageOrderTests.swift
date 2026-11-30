@@ -68,6 +68,22 @@ final class ScriptMessageOrderTests: XCTestCase {
         return webView
     }
 
+    /// The first web view of a test run: its page never finished loading within 60 s on CI's simulator (runs
+    /// 46355433066 and 46356949492), whichever test made it. One throwaway page goes first, so each test's own pages
+    /// load in a warm WebKit.
+    private static var warmed = false
+
+    override func setUp() {
+        super.setUp()
+        guard !Self.warmed else { return }
+        Self.warmed = true
+        let navigation = Navigation()
+        let webView = makeWebView(navigation)
+        webView.load(URLRequest(url: URL(string: "probe://book/warm.html")!))
+        wait(120) { navigation.finished == 1 }
+        webView.removeFromSuperview()
+    }
+
     /// Spins the main run loop until `done`, at most `seconds`.
     private func wait(_ seconds: TimeInterval, until done: () -> Bool) {
         let end = Date().addingTimeInterval(seconds)
