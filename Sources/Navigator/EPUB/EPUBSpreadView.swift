@@ -116,6 +116,17 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         loadSpread()
     }
 
+    /// For tests (`EPUBNavigatorViewController.losesSpreadLoadMessages`): the script's load messages never arrive.
+    /// Asked at the first one, once the spread's navigator is its delegate.
+    private lazy var losesLoadMessages: Bool = {
+        guard let loses = EPUBNavigatorViewController.losesSpreadLoadMessages,
+              let navigator = delegate as? EPUBNavigatorViewController
+        else {
+            return false
+        }
+        return loses(navigator, spread.first.link.href)
+    }()
+
     deinit {
         NotificationCenter.default.removeObserver(self)
         clear()
@@ -487,12 +498,19 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     }
 
     private func spreadLoadDidStart(_ body: Any) {
+        guard !losesLoadMessages else {
+            return
+        }
         activityIndicatorTimeout.loadDidStart()
     }
 
     /// Called by the javascript code when the spread contents is fully loaded.
     /// The JS message `spreadLoaded` needs to be emitted by a subclass script, EPUBSpreadView's scripts don't.
     private func spreadDidLoad(_ body: Any) {
+        guard !losesLoadMessages else {
+            trace("spread \(spread.first.link.href) lost its load messages (losesSpreadLoadMessages)")
+            return
+        }
         spreadLoadTask?.cancel()
         spreadLoadTask = Task { @MainActor in
             isSpreadLoaded = true

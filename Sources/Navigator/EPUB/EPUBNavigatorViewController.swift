@@ -646,6 +646,13 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         on(.loaded)
     }
 
+    /// For tests: called with each spread's navigator and first resource `href`, at the spread's first load message.
+    /// True makes that spread lose its script's load messages (`spreadLoadStarted`, `spreadLoaded`), as if the script
+    /// never sent them. Its spinner then stops on the never-began-loading timeout, and the spread stays hidden at the
+    /// start of its resource without going to the location asked for, as a spread did on a CI simulator. An app uses
+    /// it to prove it recovers such a page. Nil outside tests.
+    public static var losesSpreadLoadMessages: ((EPUBNavigatorViewController, String) -> Bool)?
+
     /// Whether the spinner of a spread still loading turns. Set it to false while nobody can see the navigator's view
     /// (one laid out off screen, or under another view): a spinner there still animates for as long as the spread
     /// loads, which is for good when it never does. Off, each spinner is paused, not removed: it draws no frame, but
