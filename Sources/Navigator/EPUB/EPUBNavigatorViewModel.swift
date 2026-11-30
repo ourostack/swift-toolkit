@@ -35,6 +35,11 @@ enum EPUBScriptScope {
     /// the web view.
     let server: WebViewServer
 
+    /// The web view of a reflowable spread just taken down, kept for the next
+    /// one so it loads in a running page process (`WebViewReuse`). Its web
+    /// views carry this view model's scheme handler.
+    let reusableWebViews = WebViewReuse<WebView>()
+
     /// Format sniffer used to infer the media type of resources served with
     /// the `server`.
     let formatSniffer: FormatSniffer
@@ -144,6 +149,19 @@ enum EPUBScriptScope {
             name: UIAccessibility.voiceOverStatusDidChangeNotification,
             object: nil
         )
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(didReceiveMemoryWarning),
+            name: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil
+        )
+    }
+
+    /// Short of memory, the web view kept for the next spread goes, and its
+    /// page process with it.
+    @objc private func didReceiveMemoryWarning() {
+        reusableWebViews.drain()
     }
 
     deinit {

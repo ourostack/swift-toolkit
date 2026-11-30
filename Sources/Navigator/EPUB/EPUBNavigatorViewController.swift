@@ -379,6 +379,15 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         NotificationCenter.default.removeObserver(self)
     }
 
+    override open func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        // Removed from its parent, the navigator is done with its publication:
+        // the web view kept for its next spread goes now, not when its keep ends.
+        if parent == nil {
+            viewModel.reusableWebViews.drain()
+        }
+    }
+
     override open func viewDidLoad() {
         super.viewDidLoad()
 

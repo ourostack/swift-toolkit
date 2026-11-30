@@ -33,6 +33,12 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         )
     }
 
+    /// A reflowable spread loads its resource with a navigation of its own, so
+    /// it can load in a web view another let go.
+    override class var reusesWebView: Bool {
+        true
+    }
+
     override func clear() {
         super.clear()
         endHold(stop: "cleared")
@@ -85,7 +91,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             return
         }
         let url = viewModel.url(to: spread.first.link)
-        webView.load(URLRequest(url: url.url))
+        ownLoad = webView.load(URLRequest(url: url.url))
     }
 
     override func applySettings() {
@@ -249,7 +255,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// rotation's relayout is someone else's), and stops after `endHoldLimit` whatever the layout does.
     private func holdEndThroughLateLayout() {
         endHolding?.cancel()
-        guard !viewModel.scroll else {
+        // Cleared while its load went to the end: its web view may be another spread's by now.
+        guard !viewModel.scroll, !isCleared else {
             endHolding = nil
             return
         }
