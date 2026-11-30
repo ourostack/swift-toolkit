@@ -89,17 +89,11 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         self.spread = spread
         self.animatedLoad = animatedLoad
 
-        let config = WKWebViewConfiguration()
-        config.setURLSchemeHandler(viewModel.server, forURLScheme: viewModel.server.scheme)
-        config.mediaTypesRequiringUserActionForPlayback = .all
-
-        // Disable the Apple Intelligence Writing tools in the web views.
-        // See https://github.com/readium/swift-toolkit/issues/509#issuecomment-2577780749
-        if #available(iOS 18.0, *) {
-            config.writingToolsBehavior = .none
-        }
-
-        webView = WebView(editingActions: viewModel.editingActions, configuration: config)
+        // A spread that reuses web views loads in the one its predecessor let go, whose page process is running
+        // (`WebViewReuse`); a cold process would hold its load for seconds.
+        let reused = Self.reusesWebView ? viewModel.reusableWebViews.take() : nil
+        webView = reused.map(Self.prepareForReuse) ?? Self.makeWebView(viewModel: viewModel)
+        awaitsOwnCommit = reused != nil
 
         super.init(frame: .zero)
 
@@ -127,9 +121,63 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         clear()
     }
 
+    private static func makeWebView(viewModel: EPUBNavigatorViewModel) -> WebView {
+        let config = WKWebViewConfiguration()
+        config.setURLSchemeHandler(viewModel.server, forURLScheme: viewModel.server.scheme)
+        config.mediaTypesRequiringUserActionForPlayback = .all
+
+        // Disable the Apple Intelligence Writing tools in the web views.
+        // See https://github.com/readium/swift-toolkit/issues/509#issuecomment-2577780749
+        if #available(iOS 18.0, *) {
+            config.writingToolsBehavior = .none
+        }
+
+        return WebView(editingActions: viewModel.editingActions, configuration: config)
+    }
+
+    /// Whether this kind of spread gives its web view, once taken down, to the
+    /// next spread of its kind, and takes one given. Only for spreads that load
+    /// their resource with a navigation of their own.
+    class var reusesWebView: Bool {
+        false
+    }
+
+    /// Clears a web view let go by a spread taken down of everything that spread
+    /// set on it, so it starts as a new one would. Its document stays until the
+    /// new spread's load replaces it.
+    private static func prepareForReuse(_ webView: WebView) -> WebView {
+        webView.removeFromSuperview()
+        let content = webView.configuration.userContentController
+        content.removeAllUserScripts()
+        content.removeAllScriptMessageHandlers()
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.scrollView.delegate = nil
+        webView.translatesAutoresizingMaskIntoConstraints = true
+        webView.transform = .identity
+        webView.alpha = 1
+        webView.isHidden = false
+        webView.scrollView.contentInset = .zero
+        webView.scrollView.setZoomScale(1, animated: false)
+        webView.scrollView.setContentOffset(.zero, animated: false)
+        return webView
+    }
+
+    /// A reused web view still holds the document of the spread before: until
+    /// this spread's own load commits, any message is that document's, never
+    /// this spread's.
+    private var awaitsOwnCommit = false
+
+    /// The navigation that loads this spread's resource, when the spread loads
+    /// it with one (`awaitsOwnCommit`).
+    var ownLoad: WKNavigation?
+
     /// Called when the spread view is removed from the view hierarchy, to
     /// clear pending operations and retain cycles.
     func clear() {
+        // Once only: a second clear, from deinit, would stop the load of the
+        // spread that took this web view.
+        guard !isCleared else { return }
         isCleared = true
         webView.stopLoading()
 
@@ -146,7 +194,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     }
 
     /// Set by `clear()`: the view is being discarded and will not load.
-    private var isCleared = false
+    private(set) var isCleared = false
 
     func setupWebView() {
         scrollView.alpha = 0
@@ -181,7 +229,18 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 
         if newSuperview == nil {
             clear()
+            giveWebView()
         }
+    }
+
+    /// Taken down, a spread that reuses web views gives its own to the next
+    /// spread, and lets go of it: nothing it still runs reaches that web view.
+    private func giveWebView() {
+        guard Self.reusesWebView else { return }
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        scrollView.delegate = nil
+        viewModel.reusableWebViews.give(webView)
     }
 
     override func didMoveToSuperview() {
@@ -675,7 +734,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 extension EPUBSpreadView: WKScriptMessageHandler {
     /// Handles incoming calls from JS.
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let handler = JSMessages[message.name] else {
+        guard !awaitsOwnCommit, let handler = JSMessages[message.name] else {
             return
         }
         handler(message.body)
@@ -689,6 +748,12 @@ extension EPUBSpreadView: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         activityIndicatorTimeout.navigationDidFinish()
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if navigation === ownLoad {
+            awaitsOwnCommit = false
+        }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
