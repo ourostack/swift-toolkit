@@ -42,6 +42,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     override func clear() {
         super.clear()
         endHold(stop: "cleared")
+        contentSizeObservation?.invalidate()
+        contentSizeObservation = nil
 
         // Clean up go to continuations.
         for continuation in goToContinuations {
@@ -91,6 +93,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             return
         }
         let url = viewModel.url(to: spread.first.link)
+        watchNativeScroll()
         ownLoad = webView.load(URLRequest(url: url.url))
     }
 
@@ -176,8 +179,9 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         }
 
         let location = pendingLocation
-        await go(to: location.location, animated: location.animated)
+        await go(to: location.location, animated: location.animated, named: "the load's move to \(location.location.testDescription)")
         if case .end = location.location { holdEndThroughLateLayout() }
+        nativeScroll.loadEnded(at: Date())
 
         // The rendering is sometimes very slow. So in case we don't show the first page of the resource, we add
         // a generous delay before showing the spread again.
@@ -217,6 +221,9 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         // (`offsetX`) is coordinate-system agnostic and works for both LTR and
         // RTL.
         let behavior = options.animated ? "smooth" : "instant"
+        let turn = "a turn \(direction == .left ? "left" : "right")"
+        nativeScroll.moveStarted(turn)
+        defer { nativeScroll.moveEnded(turn, at: Date()) }
         await evaluateScript("window.scrollBy({ left: \(offsetX), behavior: '\(behavior)' });")
 
         if options.animated {
@@ -262,6 +269,9 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// the user (a touch, a drag, a key, a pointer event), to any turn or move, to a change of the view's size (a
     /// rotation's relayout is someone else's), and stops after `endHoldLimit` whatever the layout does.
     private func holdEndThroughLateLayout() {
+        if endHolding != nil {
+            nativeScroll.moveEnded("the end hold", at: Date())
+        }
         endHolding?.cancel()
         // Cleared while its load went to the end: its web view may be another spread's by now.
         guard !viewModel.scroll, !isCleared else {
@@ -271,6 +281,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         let started = Date()
         endHoldStarted = started
         endHoldCount = 0
+        nativeScroll.moveStarted("the end hold")
         log(.info, "end hold: started in \(spread.first.link.href) at \(Int(scrollView.contentOffset.x)) of \(Int(scrollView.contentSize.width)) pt, \(Int(bounds.width)) pt wide")
         endHolding = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -301,7 +312,10 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
                     held += 1
                     endHoldCount = held
                     log(.info, "end hold: the content laid out to \(Int(w)) pt after the load went to the end; to the end again (\(held))")
+                    let name = "the end hold's scroll to the end (\(held))"
+                    nativeScroll.moveStarted(name)
                     _ = await scroll(toProgression: 1, animated: false)
+                    nativeScroll.moveEnded(name, at: Date())
                     guard !Task.isCancelled else { return }
                     await logPageWidths("after its scroll to the end (\(held))")
                 case let .putAtTheEnd(end):
@@ -326,7 +340,10 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     }
 
     private func putAtTheEnd(_ end: CGFloat) {
+        let name = "the end hold's put at \(Int(end))"
+        nativeScroll.moveStarted(name)
         scrollView.setContentOffset(CGPoint(x: end, y: scrollView.contentOffset.y), animated: false)
+        nativeScroll.moveEnded(name, at: Date())
     }
 
     /// The page's width and offset as its script sees them, beside the scroll view's: whether a scroll to the end
@@ -342,6 +359,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         guard let holding = endHolding else { return }
         endHolding = nil
         holding.cancel()
+        nativeScroll.moveEnded("the end hold", at: Date())
         let held = endHoldStarted.map { Int(Date().timeIntervalSince($0) * 1000) } ?? -1
         log(.info, "end hold: stopped by \(reason) after \(held) ms in \(spread.first.link.href), at \(Int(scrollView.contentOffset.x)) of \(Int(scrollView.contentSize.width)) pt, having gone to the end again \(endHoldCount) times")
         endHoldStarted = nil
@@ -356,6 +374,11 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     private var pendingLocation: PendingLocation = .init(location: .start, animated: false)
 
     override func go(to location: PageLocation, animated: Bool) async {
+        await go(to: location, animated: animated, named: "a move to \(location.testDescription)")
+    }
+
+    /// `go(to:animated:)`, with the name `reportsNativeScroll` gives the move.
+    private func go(to location: PageLocation, animated: Bool, named name: String) async {
         if endHolding != nil { endHold(stop: "a move") }
         guard isSpreadLoaded else {
             // Delays moving to the location until the document is loaded.
@@ -365,6 +388,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             return
         }
 
+        nativeScroll.moveStarted(name)
         switch location {
         case let .locator(locator):
             await go(to: locator, animated: animated)
@@ -373,6 +397,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         case .end:
             await scroll(toProgression: 1, animated: animated)
         }
+        nativeScroll.moveEnded(name, at: Date())
 
         didCompleteGoTo()
     }
@@ -565,6 +590,52 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
         super.scrollViewDidScroll(scrollView)
         setNeedsNotifyPagesDidChange()
+        noteNativeScroll()
+    }
+
+    // MARK: - Reporting the scroll view's changes
+
+    private var nativeScroll = NativeScrollWatch()
+    private var contentSizeObservation: NSKeyValueObservation?
+
+    /// For `EPUBNavigatorViewController.reportsNativeScroll`: from this load on, the scroll view's changes are
+    /// reported. Nothing is watched while the hook is nil.
+    private func watchNativeScroll() {
+        guard EPUBNavigatorViewController.reportsNativeScroll != nil else { return }
+        nativeScroll.loadStarted(at: Date())
+        contentSizeObservation?.invalidate()
+        contentSizeObservation = scrollView.observe(\.contentSize) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.noteNativeScroll() }
+        }
+        noteNativeScroll()
+    }
+
+    /// Reports the scroll view's offset and content width if they changed while watched, with where the page's
+    /// script sees itself when it answers: the scroll view and the page can disagree for a while (gatefold#790).
+    private func noteNativeScroll() {
+        guard
+            let report = EPUBNavigatorViewController.reportsNativeScroll,
+            let navigator = delegate as? EPUBNavigatorViewController,
+            !isCleared,
+            let line = nativeScroll.changed(
+                to: NativeScrollWatch.Place(x: scrollView.contentOffset.x, width: scrollView.contentSize.width),
+                touch: NativeScrollWatch.Touch(
+                    tracking: scrollView.isTracking,
+                    dragging: scrollView.isDragging,
+                    decelerating: scrollView.isDecelerating
+                ),
+                at: Date()
+            )
+        else {
+            return
+        }
+        let href = spread.first.link.href
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let seen = await evaluateScript("JSON.stringify([window.scrollX, document.scrollingElement.scrollWidth])")
+            let page = (try? seen.get()).map { "the page, on answering, at [offset, width] \($0)" } ?? "the page unread"
+            report(navigator, href, "\(line); \(page)")
+        }
     }
 }
 
