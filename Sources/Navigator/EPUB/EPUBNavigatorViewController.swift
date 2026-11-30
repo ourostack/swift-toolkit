@@ -245,9 +245,9 @@ open class EPUBNavigatorViewController: InputObservableViewController,
             // Disable user interaction while transitioning, to avoid UX issues.
             switch state {
             case .initializing, .loading, .jumping, .moving:
-                paginationView?.isUserInteractionEnabled = false
+                paginationView?.blocksTouches = true
             case .idle:
-                paginationView?.isUserInteractionEnabled = true
+                paginationView?.blocksTouches = false
             }
         }
     }
