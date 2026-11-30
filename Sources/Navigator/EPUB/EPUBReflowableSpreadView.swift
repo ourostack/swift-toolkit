@@ -167,6 +167,14 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         // gone to: it is laid out again first (`LayoutSettle`).
         await evaluateScript(LayoutSettle.script)
 
+        // Tests only (`EPUBNavigatorViewController.reportsMoveAfterLoad`): where the move below goes.
+        if
+            let report = EPUBNavigatorViewController.reportsMoveAfterLoad,
+            let navigator = delegate as? EPUBNavigatorViewController
+        {
+            report(navigator, spread.first.link.href, pendingLocation.location.testDescription)
+        }
+
         let location = pendingLocation
         await go(to: location.location, animated: location.animated)
         if case .end = location.location { holdEndThroughLateLayout() }
@@ -557,5 +565,19 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
         super.scrollViewDidScroll(scrollView)
         setNeedsNotifyPagesDidChange()
+    }
+}
+
+private extension PageLocation {
+    /// For `EPUBNavigatorViewController.reportsMoveAfterLoad`: where a spread's move after its load goes.
+    var testDescription: String {
+        switch self {
+        case .start:
+            return "start"
+        case .end:
+            return "end"
+        case let .locator(locator):
+            return "\(locator.href.string) @\(locator.locations.progression.map { String($0) } ?? "none")"
+        }
     }
 }

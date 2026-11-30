@@ -646,6 +646,11 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         on(.loaded)
     }
 
+    /// For tests: called with each reflowable spread's navigator, its first resource `href` and the place it is about to
+    /// go to after its load (`start`, `end`, or `<href> @<progression>`), once it has taken its load message and laid out
+    /// again, just before that move. An app logs it to tell which move put its page where it is. Nil outside tests.
+    public static var reportsMoveAfterLoad: ((EPUBNavigatorViewController, String, String) -> Void)?
+
     /// For tests: called with each spread's navigator and first resource `href`, at the spread's first load message.
     /// True makes that spread lose its script's load messages (`spreadLoadStarted`, `spreadLoaded`), as if the script
     /// never sent them. Its spinner then stops on the never-began-loading timeout, and the spread stays hidden at the
