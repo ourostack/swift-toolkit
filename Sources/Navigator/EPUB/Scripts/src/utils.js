@@ -43,8 +43,39 @@ window.addEventListener(
 
 function onViewportWidthChanged() {
   viewportWidth = window.innerWidth;
+  // A page scrolled to the end of an odd number of columns, before the blank
+  // column below was added, sits half a screen short of a page boundary: it is
+  // on the last screen, so it stays on the last screen.
+  const onTheLastHalfScreen = isOnTheLastHalfScreen();
   appendVirtualColumnIfNeeded();
-  snapCurrentPosition();
+  if (onTheLastHalfScreen) {
+    snapToTheLastScreen();
+  } else {
+    snapCurrentPosition();
+  }
+}
+
+/**
+ * Whether the page is at the end of the resource, off a page boundary: where a
+ * scroll to the end of an odd number of columns stops, two to a screen.
+ */
+function isOnTheLastHalfScreen() {
+  if (isScrollModeEnabled() || isRTL() || !viewportWidth) {
+    return false;
+  }
+  const root = document.scrollingElement;
+  const x = window.scrollX;
+  return (
+    x > 0 &&
+    x % viewportWidth != 0 &&
+    x + window.innerWidth >= root.scrollWidth - 1
+  );
+}
+
+function snapToTheLastScreen() {
+  const root = document.scrollingElement;
+  const last = Math.max(0, root.scrollWidth - window.innerWidth);
+  root.scrollLeft = last - (last % viewportWidth);
 }
 
 /**
