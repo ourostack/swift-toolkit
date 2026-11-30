@@ -46,6 +46,19 @@ jobs:
         run: |
           set -eo pipefail
           xcodebuild test-without-building -scheme "$scheme" -destination "platform=$platform,name=$device" | xcbeautify --renderer github-actions
+      - name: "Probe: the first web view of ten fresh test processes"
+        if: ${{ always() }}
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building -scheme "$scheme" -destination "platform=$platform,name=$device" \
+            -only-testing:ReadiumNavigatorTests/ScriptMessageOrderTests/testAFirstWebViewOfARunLoadsItsPage \
+            -test-iterations 10 -test-repetition-relaunch-enabled YES 2>&1 | tee first-view-raw.log | xcbeautify --renderer github-actions
+          status=$?
+          echo "---- FIRSTVIEW timelines ----"
+          grep -n -A40 "^FIRSTVIEW" first-view-raw.log | grep -v "^--$" || echo "no FIRSTVIEW lines in the raw log"
+          echo "---- per-iteration results ----"
+          grep -E "Test Case .*testAFirstWebViewOfARunLoadsItsPage.* (passed|failed)" first-view-raw.log || true
+          exit $status
       - name: Print Swift package versions
         run: |
           jq -r '.pins[] | "\(.identity): \(.state.version)"' Package.resolved
