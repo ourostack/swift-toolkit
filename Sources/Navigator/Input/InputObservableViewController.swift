@@ -20,7 +20,9 @@ open class InputObservableViewController: UIViewController, InputObservable {
     override open func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
 
-        becomeFirstResponder()
+        if becomesFirstResponderOnAppear {
+            becomeFirstResponder()
+        }
     }
 
     // MARK: - InputObservable
