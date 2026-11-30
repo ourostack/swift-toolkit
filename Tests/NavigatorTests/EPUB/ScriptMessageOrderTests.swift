@@ -36,6 +36,7 @@ final class ScriptMessageOrderTests: XCTestCase {
             task.didReceive(URLResponse(url: task.request.url!, mimeType: "text/html", expectedContentLength: html.count, textEncodingName: "utf-8"))
             task.didReceive(html)
             task.didFinish()
+            timeline?.note("scheme handler answered \(task.request.url?.path ?? "?")")
         }
 
         func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {

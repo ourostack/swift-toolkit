@@ -50,12 +50,15 @@ jobs:
         if: ${{ always() }}
         run: |
           set -o pipefail
+          echo "---- booted simulators before the probe ----"; xcrun simctl list devices booted
           xcodebuild test-without-building -scheme "$scheme" -destination "platform=$platform,name=$device" \
             -only-testing:ReadiumNavigatorTests/ScriptMessageOrderTests/testAFirstWebViewOfARunLoadsItsPage \
             -test-iterations 10 -test-repetition-relaunch-enabled YES 2>&1 | tee first-view-raw.log | xcbeautify --renderer github-actions
           status=$?
           echo "---- FIRSTVIEW timelines ----"
           grep -n -A40 "^FIRSTVIEW" first-view-raw.log | grep -v "^--$" || echo "no FIRSTVIEW lines in the raw log"
+          echo "---- the first iteration, every raw line ----"
+          awk '/Test Case .*started/{on=1} on{print} /Test Case .*(passed|failed)/{if(on) exit}' first-view-raw.log
           echo "---- per-iteration results ----"
           grep -E "Test Case .*testAFirstWebViewOfARunLoadsItsPage.* (passed|failed)" first-view-raw.log || true
           exit $status
