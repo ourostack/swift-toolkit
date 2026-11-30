@@ -29,4 +29,25 @@ struct EndHoldMoveTests {
         #expect(!moved(35776, 0, rtl: true))
         #expect(moved(0, 35776, rtl: true))
     }
+
+    private func needsTheEnd(_ x: CGFloat, rtl: Bool = false) -> Bool {
+        EndHoldMove.needsTheEnd(at: x, contentWidth: 37152, viewWidth: 1376, rtl: rtl)
+    }
+
+    @Test func aPageLeftAtTheOldEndStillNeedsTheEnd() {
+        // gatefold run 46317221335: the content grew from 20640 to 37152 pt, and the page stayed at the old end.
+        #expect(needsTheEnd(19264), "a page left at the old end")
+        // The same run: the chapter laid out from one page to 37152 pt, and the page stayed at 0.
+        #expect(needsTheEnd(0), "a page left at the start")
+    }
+
+    @Test func aPageAtTheEndNeedsNothing() {
+        #expect(!needsTheEnd(35776))
+        #expect(!needsTheEnd(35776.5), "within a point of the end")
+    }
+
+    @Test func rightToLeftTheEndIsAtZeroForTheEndToo() {
+        #expect(!needsTheEnd(0, rtl: true))
+        #expect(needsTheEnd(19264, rtl: true))
+    }
 }

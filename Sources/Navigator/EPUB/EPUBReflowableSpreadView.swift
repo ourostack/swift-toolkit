@@ -290,6 +290,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
                     offset = x
                 }
                 let w = scrollView.contentSize.width
+                let rtl = viewModel.readingProgression == .rtl
                 if w != width {
                     width = w
                     held += 1
@@ -297,6 +298,19 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
                     log(.info, "end hold: the content laid out to \(Int(w)) pt after the load went to the end; to the end again (\(held))")
                     _ = await scroll(toProgression: 1, animated: false)
                     guard !Task.isCancelled else { return }
+                    await logPageWidths("after its scroll to the end (\(held))")
+                    guard !Task.isCancelled else { return }
+                    settling = 3
+                } else if settling == 0, EndHoldMove.needsTheEnd(at: x, contentWidth: w, viewWidth: scrollView.bounds.width, rtl: rtl) {
+                    // Its scroll to the end settled short of it: the page stayed where the old end was (gatefold's
+                    // CI, 7 of 28 runs). Put there by the scroll view, which knows the content's new width.
+                    held += 1
+                    endHoldCount = held
+                    let end = rtl ? 0 : max(0, w - scrollView.bounds.width)
+                    log(.info, "end hold: the page stayed at \(Int(x)) of \(Int(w)) pt, short of the end; put at \(Int(end)) (\(held))")
+                    await logPageWidths("before it is put at the end (\(held))")
+                    guard !Task.isCancelled else { return }
+                    scrollView.setContentOffset(CGPoint(x: end, y: scrollView.contentOffset.y), animated: false)
                     settling = 3
                 }
                 if Date().timeIntervalSince(started) >= Self.endHoldLimit {
@@ -304,6 +318,14 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
                 }
             }
         }
+    }
+
+    /// The page's width and offset as its script sees them, beside the scroll view's: whether a scroll to the end
+    /// that didn't take went to a layout the script hadn't caught up with, or was put back by WebKit.
+    private func logPageWidths(_ when: String) async {
+        let seen = await evaluateScript("JSON.stringify([document.scrollingElement.scrollWidth, window.scrollX, window.innerWidth])")
+        let script = (try? seen.get()).map { "\($0)" } ?? "unread"
+        log(.info, "end hold: \(when): the script sees [width, offset, view] \(script); the scroll view \(Int(scrollView.contentSize.width)), \(Int(scrollView.contentOffset.x)), \(Int(scrollView.bounds.width)) pt")
     }
 
     /// Stops the running hold, if any, and logs why, with where the page is and how long it held.
