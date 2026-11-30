@@ -651,6 +651,15 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     /// again, just before that move. An app logs it to tell which move put its page where it is. Nil outside tests.
     public static var reportsMoveAfterLoad: ((EPUBNavigatorViewController, String, String) -> Void)?
 
+    /// For tests: called with each reflowable spread's navigator, its first resource `href` and a line for each change
+    /// to the spread's scroll view, its offset or its content's width, from the start of the spread's load until
+    /// three seconds after its last move. The line says the time since the load started, where the scroll view went
+    /// from and to, the navigator's move running (the load's move, a move, a turn, the end hold and its scrolls) or how
+    /// long after one, whether the user was touching, and where the page's script saw itself when it answered. An app
+    /// logs it to tell whether a page that ended somewhere else was put there by a move, the scroll view or the user
+    /// (gatefold#780, #790). Set it before the navigator loads. Nil outside tests: nothing is watched.
+    public static var reportsNativeScroll: ((EPUBNavigatorViewController, String, String) -> Void)?
+
     /// For tests: called with each spread's navigator and first resource `href`, at the spread's first load message.
     /// True makes that spread lose its script's load messages (`spreadLoadStarted`, `spreadLoaded`), as if the script
     /// never sent them. Its spinner then stops on the never-began-loading timeout, and the spread stays hidden at the
