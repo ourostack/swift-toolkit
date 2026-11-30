@@ -43,12 +43,13 @@ window.addEventListener(
 
 function onViewportWidthChanged() {
   viewportWidth = window.innerWidth;
-  // A page scrolled to the end of an odd number of columns, before the blank
-  // column below was added, sits half a screen short of a page boundary: it is
-  // on the last screen, so it stays on the last screen.
-  const onTheLastHalfScreen = isOnTheLastHalfScreen();
   appendVirtualColumnIfNeeded();
-  if (onTheLastHalfScreen) {
+  // A page off a page boundary inside the last screen is on its way to the
+  // end: a scroll to the end of an odd number of columns stops half a screen
+  // short, before the blank column below is added, and the scroll view can
+  // move the page back there after the snap, while its content size still has
+  // the odd layout's width. It goes to the last screen.
+  if (isInsideTheLastScreen()) {
     snapToTheLastScreen();
   } else {
     snapCurrentPosition();
@@ -56,20 +57,17 @@ function onViewportWidthChanged() {
 }
 
 /**
- * Whether the page is at the end of the resource, off a page boundary: where a
- * scroll to the end of an odd number of columns stops, two to a screen.
+ * Whether the page is off a page boundary and past the start of the screen
+ * before the last one: the last screen is partly in view.
  */
-function isOnTheLastHalfScreen() {
+function isInsideTheLastScreen() {
   if (isScrollModeEnabled() || isRTL() || !viewportWidth) {
     return false;
   }
   const root = document.scrollingElement;
   const x = window.scrollX;
-  return (
-    x > 0 &&
-    x % viewportWidth != 0 &&
-    x + window.innerWidth >= root.scrollWidth - 1
-  );
+  const last = Math.max(0, root.scrollWidth - window.innerWidth);
+  return x > 0 && x % viewportWidth != 0 && x > last - viewportWidth;
 }
 
 function snapToTheLastScreen() {
