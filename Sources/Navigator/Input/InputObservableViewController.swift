@@ -12,6 +12,11 @@ import UIKit
 open class InputObservableViewController: UIViewController, InputObservable {
     let inputObservers = CompositeInputObserver()
 
+    /// Whether the navigator takes first responder each time its view appears, so its own key observers hear the
+    /// keyboard. Turn it off for a navigator loading out of sight, or when the app answers the keys itself: one that
+    /// takes first responder hears every key, and passes on none.
+    public var becomesFirstResponderOnAppear = true
+
     override open func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
 
