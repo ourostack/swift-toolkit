@@ -30,11 +30,6 @@ struct EndHoldStep {
     /// Polls left after a scroll of the hold's own, during which the page may still be moving there.
     var settling = 0
 
-    init(width: CGFloat, offset: CGFloat) {
-        self.width = width
-        self.offset = offset
-    }
-
     /// The step at a poll that finds the page at `x` in content `contentWidth` wide, `elapsed` seconds into a hold
     /// limited to `limit` seconds.
     mutating func next(x: CGFloat, contentWidth: CGFloat, viewWidth: CGFloat, rtl: Bool, elapsed: TimeInterval, limit: TimeInterval) -> Action {

@@ -24,8 +24,11 @@ struct EndHoldStepTests {
         // gatefold run 46317221335: after the content grew, the page stayed at the old end, 19264.
         var hold = EndHoldStep(width: 20640, offset: 19264)
         _ = step(&hold, 19264, width: 37152, at: 2)
-        for t in [2.1, 2.2, 2.3] { #expect(step(&hold, 19264, at: t) == .wait, "still settling at \(t) s") }
-        #expect(step(&hold, 19264, at: 2.4) == .putAtTheEnd(35776))
+        // The third poll after its scroll, as the hold did before it took its steps from here.
+        for t in [2.1, 2.2] {
+            #expect(step(&hold, 19264, at: t) == .wait, "still settling at \(t) s")
+        }
+        #expect(step(&hold, 19264, at: 2.3) == .putAtTheEnd(35776))
     }
 
     @Test func theLimitRunningOutShortOfTheEndStillPutsThePageThere() {
