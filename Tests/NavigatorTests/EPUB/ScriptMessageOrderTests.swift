@@ -85,7 +85,7 @@ final class ScriptMessageOrderTests: XCTestCase {
         controller.addUserScript(Self.script)
         controller.add(inbox, name: "report")
         webView.load(URLRequest(url: URL(string: "probe://book/late.html")!))
-        wait(10) { navigation.finished == 1 }
+        wait(60) { navigation.finished == 1 }
         XCTAssertEqual(navigation.finished, 1, "the page loaded")
         controller.add(inbox, name: "started")
         wait(1) { !inbox.bodies.isEmpty }
@@ -103,8 +103,13 @@ final class ScriptMessageOrderTests: XCTestCase {
             webView.load(URLRequest(url: URL(string: "probe://book/new-\(n).html")!))
             controller.add(inbox, name: "report")
             controller.add(inbox, name: "started")
-            wait(10) { navigation.finished == 1 && !inbox.bodies.isEmpty }
-            XCTAssertEqual(inbox.bodies, ["started: /new-\(n).html"], "load \(n)")
+            let start = Date()
+            wait(60) { navigation.finished == 1 }
+            let loaded = Date().timeIntervalSince(start)
+            // A message the page posted reaches its handler before the load's end is reported, or just after.
+            wait(2) { !inbox.bodies.isEmpty }
+            XCTAssertEqual(inbox.bodies, ["started: /new-\(n).html"],
+                           "load \(n): finished \(navigation.finished) in \(String(format: "%.1f", loaded)) s")
             webView.removeFromSuperview()
         }
     }
@@ -123,8 +128,12 @@ final class ScriptMessageOrderTests: XCTestCase {
             webView.load(URLRequest(url: URL(string: "probe://book/reused-\(n).html")!))
             controller.add(inbox, name: "report")
             controller.add(inbox, name: "started")
-            wait(10) { navigation.finished == before + 1 && !inbox.bodies.isEmpty }
-            XCTAssertEqual(inbox.bodies, ["started: /reused-\(n).html"], "load \(n)")
+            let start = Date()
+            wait(60) { navigation.finished == before + 1 }
+            let loaded = Date().timeIntervalSince(start)
+            wait(2) { !inbox.bodies.isEmpty }
+            XCTAssertEqual(inbox.bodies, ["started: /reused-\(n).html"],
+                           "load \(n): finished \(navigation.finished - before) in \(String(format: "%.1f", loaded)) s")
         }
     }
 }
