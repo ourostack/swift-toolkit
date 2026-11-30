@@ -28,21 +28,63 @@ final class ScriptMessageOrderTests: XCTestCase {
 
     /// Serves a small page for any URL, from the main thread as WebKit calls it.
     private final class Server: NSObject, WKURLSchemeHandler {
+        var timeline: Timeline?
+
         func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+            timeline?.note("scheme handler asked for \(task.request.url?.path ?? "?")")
             let html = Data("<!DOCTYPE html><html><body><p>\(task.request.url?.lastPathComponent ?? "")</p></body></html>".utf8)
             task.didReceive(URLResponse(url: task.request.url!, mimeType: "text/html", expectedContentLength: html.count, textEncodingName: "utf-8"))
             task.didReceive(html)
             task.didFinish()
         }
 
-        func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
+        func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+            timeline?.note("scheme handler told to stop \(task.request.url?.path ?? "?")")
+        }
+    }
+
+    /// What happened to a load, and when, from its start.
+    final class Timeline {
+        let start = Date()
+        var lines: [String] = []
+
+        func note(_ what: String) {
+            lines.append(String(format: "%.2f s ", Date().timeIntervalSince(start)) + what)
+        }
     }
 
     private final class Navigation: NSObject, WKNavigationDelegate {
         var finished = 0
+        var timeline: Timeline?
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+            timeline?.note("policy asked for \(action.request.url?.path ?? "?")")
+            decisionHandler(.allow)
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            timeline?.note("provisional navigation started")
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            timeline?.note("committed")
+        }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            timeline?.note("finished")
             finished += 1
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+            timeline?.note("failed: \(error)")
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+            timeline?.note("provisional navigation failed: \(error)")
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            timeline?.note("page process terminated")
         }
     }
 
@@ -68,28 +110,34 @@ final class ScriptMessageOrderTests: XCTestCase {
         return webView
     }
 
-    /// The first web view of a test run: its page never finished loading within 60 s on CI's simulator (runs
-    /// 46355433066 and 46356949492), whichever test made it. One throwaway page goes first, so each test's own pages
-    /// load in a warm WebKit.
-    private static var warmed = false
-
-    override func setUp() {
-        super.setUp()
-        guard !Self.warmed else { return }
-        Self.warmed = true
-        let navigation = Navigation()
-        let webView = makeWebView(navigation)
-        webView.load(URLRequest(url: URL(string: "probe://book/warm.html")!))
-        wait(120) { navigation.finished == 1 }
-        webView.removeFromSuperview()
-    }
-
     /// Spins the main run loop until `done`, at most `seconds`.
     private func wait(_ seconds: TimeInterval, until done: () -> Bool) {
         let end = Date().addingTimeInterval(seconds)
         while !done(), Date() < end {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
+    }
+
+    /// Probe: the first web view of a test run never finished its page in 60 s (runs 46355433066, 46356949492). What
+    /// it is stuck on, sampled each second: the page process's pid, the load's progress and whether it is loading.
+    func testAFirstWebViewOfARunLoadsItsPage() {
+        let timeline = Timeline()
+        let navigation = Navigation()
+        navigation.timeline = timeline
+        server.timeline = timeline
+        let webView = makeWebView(navigation)
+        timeline.note("load sent; page process pid \(webView.value(forKey: "_webProcessIdentifier") ?? "?")")
+        webView.load(URLRequest(url: URL(string: "probe://book/first.html")!))
+        var last = ""
+        for _ in 0 ..< 60 where navigation.finished == 0 {
+            wait(1) { navigation.finished > 0 }
+            let state = "pid \(webView.value(forKey: "_webProcessIdentifier") ?? "?"), progress \(webView.estimatedProgress), loading \(webView.isLoading)"
+            if state != last { timeline.note(state); last = state }
+        }
+        print("FIRSTVIEW\n" + timeline.lines.joined(separator: "\n"))
+        XCTAssertEqual(navigation.finished, 1, "the first web view's page loaded:\n" + timeline.lines.joined(separator: "\n"))
+        server.timeline = nil
+        webView.removeFromSuperview()
     }
 
     /// The hazard itself: the page has run before the handler is there.
