@@ -40,6 +40,10 @@ protocol EPUBSpreadViewDelegate: AnyObject {
 
     /// Called when WKWebview terminates
     func spreadViewDidTerminate()
+
+    /// Called when the spread's load moves on: its document answered, its script's load message, its own navigation
+    /// failing, or the spread taken down.
+    func spreadView(_ spreadView: EPUBSpreadView, loadDid event: EPUBNavigatorViewController.SpreadLoadEvent)
 }
 
 class EPUBSpreadView: UIView, Loggable, PageView {
@@ -213,6 +217,8 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         // it: a waiter's task holds this view, so it would otherwise keep the
         // view and its web view alive forever.
         onSpreadLoadedCallbacks.complete()
+
+        loadDid(.cleared)
     }
 
     /// Set by `clear()`: the view is being discarded and will not load.
@@ -525,6 +531,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         spreadLoadTask?.cancel()
         spreadLoadTask = Task { @MainActor in
             isSpreadLoaded = true
+            loadDid(.loaded)
             applySettings()
             await spreadDidLoad()
             await delegate?.spreadViewDidLoad(self)
@@ -535,6 +542,12 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 
     /// To be overriden to customize the behavior after the spread is loaded.
     func spreadDidLoad() async {}
+
+    /// Tells the delegate the spread's load moved on. Nothing more is told once the spread is cleared.
+    func loadDid(_ event: EPUBNavigatorViewController.SpreadLoadEvent) {
+        guard !isCleared || event == .cleared else { return }
+        delegate?.spreadView(self, loadDid: event)
+    }
 
     /// The user touched the spread, dragged it, pressed a key or sent a pointer event: anything the spread does to
     /// the page on its own gives way to him. To be overridden in subclasses.
@@ -773,6 +786,12 @@ extension EPUBSpreadView: WKScriptMessageHandler {
 extension EPUBSpreadView: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         log(.error, error)
+        if navigation === ownLoad { loadDid(.failed) }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        log(.error, error)
+        if navigation === ownLoad { loadDid(.failed) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

@@ -58,12 +58,15 @@ struct DocumentRequests {
         return lastSerial
     }
 
-    /// The server finished answering request `serial`, with a response or an error.
-    mutating func finished(_ serial: Int) {
-        guard let (webView, document) = expected.first(where: { $0.value.serial == serial }) else { return }
+    /// The server finished answering request `serial`, with a response or an error. The web view whose document it
+    /// answered, if it was a document's; nil for any other request.
+    @discardableResult
+    mutating func finished(_ serial: Int) -> ObjectIdentifier? {
+        guard let (webView, document) = expected.first(where: { $0.value.serial == serial }) else { return nil }
         var finished = document
         finished.request.finished = true
         expected[webView] = finished
+        return webView
     }
 
     /// A document's URL as the same document however it is written: the page's place in it (the fragment) is not

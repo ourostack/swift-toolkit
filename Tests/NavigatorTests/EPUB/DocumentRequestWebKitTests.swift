@@ -64,4 +64,32 @@ final class DocumentRequestWebKitTests: XCTestCase {
         wait(5) { server.documentRequest(in: webView)?.finished == true }
         XCTAssertEqual(server.documentRequest(in: webView), .init(reached: true, finished: true), "WebKit asked for \(webView.url?.absoluteString ?? "nothing"), the navigator for \(url.absoluteString)")
     }
+
+    /// A spread's document answered is told once, when the server has finished answering it, and the page's stylesheet
+    /// answered is not: an app starts its wait for a load that stands still after its answer from it (gatefold#858).
+    func testADocumentsAnswerIsToldOnceAndAStylesheetsIsNot() {
+        let server = WebViewServer(scheme: "readium", formatSniffer: DefaultFormatSniffer())
+        let base = server.serve(at: UUID().uuidString) { href in
+            href.string.hasSuffix(".css")
+                ? (DataResource(string: "p { color: black; }"), .css)
+                : (DataResource(string: "<!DOCTYPE html><html><head><link rel='stylesheet' href='style.css'></head><body><p>Chapter</p></body></html>"), .xhtml)
+        }
+        let config = WKWebViewConfiguration()
+        config.setURLSchemeHandler(server, forURLScheme: "readium")
+        let navigation = Navigation()
+        let webView = WKWebView(frame: window.bounds, configuration: config)
+        webView.navigationDelegate = navigation
+        window.addSubview(webView)
+        defer { webView.removeFromSuperview() }
+
+        let url = Link(href: "OEBPS/chapter1.xhtml").url(relativeTo: base).url
+        var told: [DocumentRequests.Request?] = []
+        server.expectDocument(url, in: webView) { told.append(server.documentRequest(in: webView)) }
+        webView.load(URLRequest(url: url))
+
+        wait(60) { navigation.finished == 1 }
+        XCTAssertEqual(navigation.finished, 1, "the page loaded")
+        wait(1) { told.count > 1 }
+        XCTAssertEqual(told, [.init(reached: true, finished: true)], "told once, with its request answered")
+    }
 }

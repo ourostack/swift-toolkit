@@ -991,16 +991,38 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     public var spreadLoads: [SpreadLoad] {
         (paginationView?.loadedViews ?? [:]).values.compactMap { view in
             guard let spreadView = view as? EPUBSpreadView, !spreadView.isCleared else { return nil }
-            let request = spreadView.documentRequest
-            return SpreadLoad(
-                id: spreadView.loadID,
-                webView: spreadView.webView,
-                isLoaded: spreadView.isSpreadLoaded,
-                requestReached: request?.reached,
-                responseFinished: request?.finished
-            )
+            return spreadLoad(of: spreadView)
         }
     }
+
+    private func spreadLoad(of spreadView: EPUBSpreadView) -> SpreadLoad {
+        let request = spreadView.documentRequest
+        return SpreadLoad(
+            id: spreadView.loadID,
+            webView: spreadView.webView,
+            isLoaded: spreadView.isSpreadLoaded,
+            requestReached: request?.reached,
+            responseFinished: request?.finished
+        )
+    }
+
+    /// How a spread's load moved on (`spreadLoadChanged`).
+    public enum SpreadLoadEvent: Equatable, Sendable {
+        /// The navigator's server finished answering the spread's document request, with the document or an error.
+        /// Told only for a spread whose request the navigator follows (`SpreadLoad.requestReached`).
+        case answered
+        /// The spread's script said it has loaded (`SpreadLoad.isLoaded`).
+        case loaded
+        /// The navigation that loads the spread's document failed.
+        case failed
+        /// The spread was taken down: its load will never move on.
+        case cleared
+    }
+
+    /// Called on the main thread with each spread whose load moves on, and how, so an app can wait on a load by its
+    /// events rather than looking at `spreadLoads` again and again: a load that stands still after its document was
+    /// answered is told by no event at all (gatefold#858).
+    public var spreadLoadChanged: ((SpreadLoad, SpreadLoadEvent) -> Void)?
 
     // MARK: - EPUB-specific extensions
 
@@ -1310,6 +1332,10 @@ extension EPUBNavigatorViewController: EPUBSpreadViewDelegate {
 
     func spreadViewDidTerminate() {
         reloadSpreads()
+    }
+
+    func spreadView(_ spreadView: EPUBSpreadView, loadDid event: SpreadLoadEvent) {
+        spreadLoadChanged?(spreadLoad(of: spreadView), event)
     }
 }
 
