@@ -227,7 +227,15 @@ export function scrollToPosition(position, dir, animated) {
     var documentWidth = document.scrollingElement.scrollWidth;
     var factor = dir == "rtl" ? -1 : 1;
     let offset = documentWidth * position * factor;
-    scrollTo({ left: snapOffset(offset), animated });
+    // The last screen at most. With a whole number of screens (two columns a
+    // screen and the virtual column), the end snapped to a screen is the
+    // width itself, a whole screen past the last one: WebKit clamps it, but a
+    // page put there first has no column in view.
+    const last = Math.max(0, documentWidth - window.innerWidth);
+    scrollTo({
+      left: Math.min(Math.max(snapOffset(offset), -last), last),
+      animated,
+    });
   }
 }
 
