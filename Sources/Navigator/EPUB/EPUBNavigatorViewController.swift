@@ -968,14 +968,29 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         paginationView?.isScrollEnabled = isPaginationViewScrollingEnabled
     }
 
-    /// Loads again the spread whose web view is `webView`, when the app has seen its load stall: it hasn't loaded
-    /// (no `spreadLoaded` from its script), and nothing about its load has changed for longer than a healthy load
-    /// takes. The load under way is stopped, the HTML the navigator's server keeps is dropped, and the resource is
-    /// loaded again in the same web view (gatefold#94). Only a reflowable spread can be loaded again. Returns false,
-    /// and does nothing, when no spread still loading shows in `webView`. The app decides when a load has stalled and
-    /// how often to try: a load still under way is thrown away by this.
+    /// A spread's web view and whether its load is done (its script sent `spreadLoaded`).
+    public struct SpreadLoad {
+        public let webView: WKWebView
+        public let isLoaded: Bool
+    }
+
+    /// The spreads laid out now, on screen and beside it, each with its web view and whether it has loaded. An app
+    /// watches the ones still loading to see a load stall (`reloadStalledSpread(in:)`).
+    public var spreadLoads: [SpreadLoad] {
+        (paginationView?.loadedViews ?? [:]).values.compactMap { view in
+            guard let spreadView = view as? EPUBSpreadView, !spreadView.isCleared else { return nil }
+            return SpreadLoad(webView: spreadView.webView, isLoaded: spreadView.isSpreadLoaded)
+        }
+    }
+
+    /// Loads again the spread whose web view is `webView`, when the app has seen its load stall: it hasn't loaded,
+    /// and nothing about its load has changed for longer than a healthy load takes (gatefold#94). The load under way
+    /// is stopped, the HTML the navigator's server keeps is dropped, and the resource is loaded again in the same web
+    /// view. Only a reflowable spread can be loaded again. Returns false, and does nothing, when no spread still
+    /// loading has `webView`. The app decides when a load has stalled and how often to try: a load still under way is
+    /// thrown away by this.
     @discardableResult
-    public func reloadStalledSpread(showing webView: WKWebView) -> Bool {
+    public func reloadStalledSpread(in webView: WKWebView) -> Bool {
         for case let (_, spreadView as EPUBSpreadView) in paginationView?.loadedViews ?? [:] where spreadView.webView === webView {
             return spreadView.reloadStalledLoad()
         }
