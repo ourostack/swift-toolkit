@@ -67,6 +67,23 @@ import Testing
         #expect(requests[ObjectIdentifier(web)] == .init(reached: true, finished: true))
     }
 
+    /// The answer to a web view's document request names that web view, so the server can tell the spread its document
+    /// was answered (gatefold#858). Any other request's answer names none: a stylesheet's, another web view's, or an
+    /// earlier load's finishing late.
+    @Test func onlyTheDocumentsAnswerNamesItsWebView() {
+        var requests = DocumentRequests()
+        requests.expect(chapter, in: ObjectIdentifier(web))
+        let earlier = requests.started(chapter, in: ObjectIdentifier(web))
+        requests.expect(chapter, in: ObjectIdentifier(web))
+        let css = requests.started(URL(string: "readium://book/OEBPS/style.css")!, in: ObjectIdentifier(web))
+        let elsewhere = requests.started(chapter, in: ObjectIdentifier(other))
+        let document = requests.started(chapter, in: ObjectIdentifier(web))
+        #expect(requests.finished(earlier) == nil)
+        #expect(requests.finished(css) == nil)
+        #expect(requests.finished(elsewhere) == nil)
+        #expect(requests.finished(document) == ObjectIdentifier(web))
+    }
+
     /// WebKit may write a document's URL other than the navigator did: escapes in another case, a character the
     /// navigator escaped left plain, or a dot segment. It is still the document's request.
     @Test(arguments: [
