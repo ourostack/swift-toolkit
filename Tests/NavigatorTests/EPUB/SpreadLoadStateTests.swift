@@ -98,6 +98,26 @@ import Testing
         #expect(!state.hearsMessages)
     }
 
+    /// A reused web view whose first load stalled before it committed still shows the spread before's document. A
+    /// reload of it that fails before it commits leaves that document on screen: still not heard.
+    @Test func aReusedWebViewsFailedReloadBeforeItsOwnCommitStillIgnoresTheDocumentBefore() {
+        var state = SpreadLoadState(reusedWebView: true)
+        let r12 = state.reload(reloadable: true)
+        #expect(r12)
+        state.failedBeforeCommit(ownLoad: true)
+        #expect(!state.hearsMessages)
+    }
+
+    /// Once the spread's own document has committed, a reload that fails before it commits leaves that document.
+    @Test func aReusedWebViewsFailedReloadAfterItsOwnCommitHearsItsOwnDocument() {
+        var state = SpreadLoadState(reusedWebView: true)
+        state.committed(ownLoad: true)
+        let r13 = state.reload(reloadable: true)
+        #expect(r13)
+        state.failedBeforeCommit(ownLoad: true)
+        #expect(state.hearsMessages)
+    }
+
     /// A load that began no navigation has nothing to commit: messages are heard at once.
     @Test func aLoadWithNoNavigationHearsMessages() {
         var state = SpreadLoadState(reusedWebView: true)
@@ -159,6 +179,32 @@ import Testing
         #expect(requests[ObjectIdentifier(web)] == .init(reached: true, finished: false))
         requests.finished(again)
         #expect(requests[ObjectIdentifier(web)] == .init(reached: true, finished: true))
+    }
+
+    /// WebKit may write a document's URL other than the navigator did: escapes in another case, a character the
+    /// navigator escaped left plain, or a dot segment. It is still the document's request.
+    @Test(arguments: [
+        ("readium://book/OEBPS/caf%C3%A9%20one.xhtml", "readium://book/OEBPS/caf%c3%a9%20one.xhtml"),
+        ("readium://book/OEBPS/caf%C3%A9.xhtml", "readium://book/OEBPS/caf\u{e9}.xhtml"),
+        ("readium://book/OEBPS/text/ch%281%29.xhtml", "readium://book/OEBPS/text/ch(1).xhtml"),
+        ("readium://book/OEBPS/text/ch1.xhtml", "readium://book/OEBPS/text/../text/./ch1.xhtml"),
+        ("readium://book/OEBPS/ch1.xhtml", "READIUM://book/OEBPS/ch1.xhtml"),
+    ])
+    func theSameDocumentWrittenAnotherWayIsTheDocuments(expected: String, asked: String) throws {
+        var requests = DocumentRequests()
+        let expectedURL = try #require(URL(string: expected))
+        let askedURL = try #require(URL(string: asked))
+        requests.expect(expectedURL, in: ObjectIdentifier(web))
+        _ = requests.started(askedURL, in: ObjectIdentifier(web))
+        #expect(requests[ObjectIdentifier(web)] == .init(reached: true, finished: false))
+    }
+
+    /// Another file whose name differs only by its case is another document.
+    @Test func aFileWhoseNameDiffersByCaseIsAnotherDocument() {
+        var requests = DocumentRequests()
+        requests.expect(chapter, in: ObjectIdentifier(web))
+        _ = requests.started(URL(string: "readium://book/OEBPS/Chapter1.xhtml")!, in: ObjectIdentifier(web))
+        #expect(requests[ObjectIdentifier(web)] == .init(reached: false, finished: false))
     }
 
     @Test func aWebViewNotExpectingADocumentHasNone() {
