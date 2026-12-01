@@ -143,7 +143,8 @@ import WebKit
         let serial = urlSchemeTask.request.url.map { documentRequests.started($0, in: ObjectIdentifier(webView)) }
         activeTasks[taskID] = Task {
             await serve(urlSchemeTask)
-            if let serial {
+            // A request WebKit stopped was never answered: it stays unfinished.
+            if let serial, !Task.isCancelled {
                 documentRequests.finished(serial)
             }
             _ = activeTasks.removeValue(forKey: taskID)

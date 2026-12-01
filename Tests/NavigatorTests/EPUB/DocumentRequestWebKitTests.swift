@@ -12,7 +12,7 @@ import XCTest
 
 /// `WebViewServer` knows a spread's document request by its URL, as the navigator wrote it, against the URL WebKit
 /// hands the server. If WebKit wrote a chapter's file name another way, that chapter's request would never be seen
-/// reaching the server, and an app would never reload its stalls (gatefold#94). These load a document through WebKit
+/// reaching the server, and an app would blame WebKit for a load stuck in the server (gatefold#94). These load a document through WebKit
 /// with a file name that has spaces, non-ASCII letters and parentheses, its URL made as the navigator makes it.
 @MainActor
 final class DocumentRequestWebKitTests: XCTestCase {

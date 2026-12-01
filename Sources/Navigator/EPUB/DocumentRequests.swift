@@ -6,79 +6,20 @@
 
 import Foundation
 
-/// A spread's load, as an app that loads stalled spreads again sees it (gatefold#94).
-///
-/// - `id` is this spread's and no other's, for as long as the app runs: a spread view freed and another made at the
-///   same address is another spread, where an object identity would make them one. A reload keeps it.
-/// - `generation` counts the spread's loads. A `spreadLoaded` message is handled in a task of its own; one heard just
-///   before a reload and handled after it is the old document's, so it marks nothing loaded (`loaded(generation:)`).
-/// - `hearsMessages`: a reused web view still holds the spread before's document, and a reload the stalled one, until
-///   the spread's own navigation commits. If a reload's navigation fails before it commits, the document on screen is
-///   whatever was there before it: the spread's own, heard again, once one has committed; until then, in a reused web
-///   view, the spread before's, still not heard.
-@MainActor struct SpreadLoadState {
-    private static var lastID = 0
+/// Each spread's own id, for as long as the app runs: a web view goes from a spread taken down to the next one laid out,
+/// and a spread view freed can be followed by another at the same address, so neither tells one spread from the next
+/// (gatefold#94).
+@MainActor enum SpreadLoadIDs {
+    private static var last = 0
 
-    let id: Int
-    private(set) var generation = 0
-    private(set) var isLoaded = false
-    private(set) var isCleared = false
-    private var awaitsOwnCommit: Bool
-    /// The document on screen is the spread's own: one of its navigations committed, or the web view was new.
-    private var showsOwnDocument: Bool
-
-    init(reusedWebView: Bool) {
-        Self.lastID += 1
-        id = Self.lastID
-        awaitsOwnCommit = reusedWebView
-        showsOwnDocument = !reusedWebView
-    }
-
-    var hearsMessages: Bool {
-        !awaitsOwnCommit
-    }
-
-    /// A navigation committed; `ownLoad` when it is the spread's own.
-    mutating func committed(ownLoad: Bool) {
-        guard ownLoad else { return }
-        awaitsOwnCommit = false
-        showsOwnDocument = true
-    }
-
-    /// A navigation failed before it committed; `ownLoad` when it is the spread's own.
-    mutating func failedBeforeCommit(ownLoad: Bool) {
-        if ownLoad, showsOwnDocument { awaitsOwnCommit = false }
-    }
-
-    /// The spread's load began no navigation: there is nothing to commit.
-    /// A reused web view still shows the spread before's document then, so a reload's failure leaves that one.
-    mutating func startedWithoutNavigation() {
-        awaitsOwnCommit = false
-    }
-
-    /// The spread's script said it loaded, in the load `generation` it was heard in. True when that is the load under
-    /// way, and the spread is now loaded.
-    mutating func loaded(generation: Int) -> Bool {
-        guard generation == self.generation, !isCleared else { return false }
-        isLoaded = true
-        return true
-    }
-
-    /// Starts a reload, if the spread can be loaded again: a kind that can (`reloadable`), not yet loaded, not cleared.
-    mutating func reload(reloadable: Bool) -> Bool {
-        guard reloadable, !isLoaded, !isCleared else { return false }
-        generation += 1
-        awaitsOwnCommit = true
-        return true
-    }
-
-    mutating func clear() {
-        isCleared = true
+    static func next() -> Int {
+        last += 1
+        return last
     }
 }
 
 /// The document request each web view's spread waits on, and whether it reached the navigator's server and its
-/// response finished: where a load an app sees stall stands (gatefold#94). A request stuck before the server is
+/// response finished: where a load an app sees stand still is stuck (gatefold#94). A request stuck before the server is
 /// WebKit's; one that reached it and never finished is the server's, or the publication's read beneath it.
 struct DocumentRequests {
     struct Request: Equatable {
@@ -123,10 +64,6 @@ struct DocumentRequests {
         var finished = document
         finished.request.finished = true
         expected[webView] = finished
-    }
-
-    mutating func forget(_ webView: ObjectIdentifier) {
-        expected[webView] = nil
     }
 
     /// A document's URL as the same document however it is written: the page's place in it (the fragment) is not
