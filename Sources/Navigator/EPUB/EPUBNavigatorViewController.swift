@@ -979,10 +979,12 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         public let webView: WKWebView
         public let isLoaded: Bool
         /// The request for the spread's document reached the navigator's server. Until it has, a still load is
-        /// WebKit's (a page process still starting, say).
-        public let requestReached: Bool
-        /// The server finished answering it, with the document or an error.
-        public let responseFinished: Bool
+        /// WebKit's (a page process still starting, say). Nil when the navigator doesn't follow the spread's document
+        /// request: only a reflowable spread's single document is followed.
+        public let requestReached: Bool?
+        /// The server finished answering it, with the document or an error; a request WebKit stopped never finishes.
+        /// Nil as `requestReached` is.
+        public let responseFinished: Bool?
     }
 
     /// The spreads laid out now, on screen and beside it, and where each one's load stands.
@@ -994,8 +996,8 @@ open class EPUBNavigatorViewController: InputObservableViewController,
                 id: spreadView.loadID,
                 webView: spreadView.webView,
                 isLoaded: spreadView.isSpreadLoaded,
-                requestReached: request?.reached ?? false,
-                responseFinished: request?.finished ?? false
+                requestReached: request?.reached,
+                responseFinished: request?.finished
             )
         }
     }
