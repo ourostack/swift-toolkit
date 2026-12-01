@@ -14,7 +14,8 @@ import Foundation
 ///   before a reload and handled after it is the old document's, so it marks nothing loaded (`loaded(generation:)`).
 /// - `hearsMessages`: a reused web view still holds the spread before's document, and a reload the stalled one, until
 ///   the spread's own navigation commits. If a reload's navigation fails before it commits, the document on screen is
-///   the spread's own again, so it is heard again; a reused web view's is still the spread before's.
+///   whatever was there before it: the spread's own, heard again, once one has committed; until then, in a reused web
+///   view, the spread before's, still not heard.
 @MainActor struct SpreadLoadState {
     private static var lastID = 0
 
@@ -23,13 +24,14 @@ import Foundation
     private(set) var isLoaded = false
     private(set) var isCleared = false
     private var awaitsOwnCommit: Bool
-    /// The load under way is a reload, whose document before was the spread's own.
-    private var isReload = false
+    /// The document on screen is the spread's own: one of its navigations committed, or the web view was new.
+    private var showsOwnDocument: Bool
 
     init(reusedWebView: Bool) {
         Self.lastID += 1
         id = Self.lastID
         awaitsOwnCommit = reusedWebView
+        showsOwnDocument = !reusedWebView
     }
 
     var hearsMessages: Bool {
@@ -38,17 +40,20 @@ import Foundation
 
     /// A navigation committed; `ownLoad` when it is the spread's own.
     mutating func committed(ownLoad: Bool) {
-        if ownLoad { awaitsOwnCommit = false }
+        guard ownLoad else { return }
+        awaitsOwnCommit = false
+        showsOwnDocument = true
     }
 
     /// A navigation failed before it committed; `ownLoad` when it is the spread's own.
     mutating func failedBeforeCommit(ownLoad: Bool) {
-        if ownLoad, isReload { awaitsOwnCommit = false }
+        if ownLoad, showsOwnDocument { awaitsOwnCommit = false }
     }
 
     /// The spread's load began no navigation: there is nothing to commit.
     mutating func startedWithoutNavigation() {
         awaitsOwnCommit = false
+        showsOwnDocument = true
     }
 
     /// The spread's script said it loaded, in the load `generation` it was heard in. True when that is the load under
@@ -64,7 +69,6 @@ import Foundation
         guard reloadable, !isLoaded, !isCleared else { return false }
         generation += 1
         awaitsOwnCommit = true
-        isReload = true
         return true
     }
 
@@ -125,10 +129,17 @@ struct DocumentRequests {
         expected[webView] = nil
     }
 
-    /// A URL without its fragment: the page's place in a document is not another request.
+    /// A document's URL as the same document however it is written: the page's place in it (the fragment) is not
+    /// another request, and WebKit may write the URL other than the navigator did, with escapes in another case, a
+    /// character left plain that the navigator escaped, or dot segments. So the key is the scheme and host in lower case
+    /// and the path with its dot segments resolved and its escapes decoded, which a file's name doesn't change.
     private static func key(_ url: URL) -> String {
-        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
-        parts.fragment = nil
-        return parts.string ?? url.absoluteString
+        let standard = url.standardized
+        let scheme = standard.scheme?.lowercased() ?? ""
+        let host = standard.host?.lowercased() ?? ""
+        // `path` comes decoded; iOS 15 has no `path(percentEncoded:)`.
+        let path = standard.path
+        let query = standard.query.map { "?" + ($0.removingPercentEncoding ?? $0) } ?? ""
+        return "\(scheme)://\(host)\(path)\(query)"
     }
 }
