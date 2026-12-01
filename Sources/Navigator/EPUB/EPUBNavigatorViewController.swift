@@ -968,6 +968,20 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         paginationView?.isScrollEnabled = isPaginationViewScrollingEnabled
     }
 
+    /// Loads again the spread whose web view is `webView`, when the app has seen its load stall: it hasn't loaded
+    /// (no `spreadLoaded` from its script), and nothing about its load has changed for longer than a healthy load
+    /// takes. The load under way is stopped, the HTML the navigator's server keeps is dropped, and the resource is
+    /// loaded again in the same web view (gatefold#94). Only a reflowable spread can be loaded again. Returns false,
+    /// and does nothing, when no spread still loading shows in `webView`. The app decides when a load has stalled and
+    /// how often to try: a load still under way is thrown away by this.
+    @discardableResult
+    public func reloadStalledSpread(showing webView: WKWebView) -> Bool {
+        for case let (_, spreadView as EPUBSpreadView) in paginationView?.loadedViews ?? [:] where spreadView.webView === webView {
+            return spreadView.reloadStalledLoad()
+        }
+        return false
+    }
+
     // MARK: - EPUB-specific extensions
 
     /// Evaluates the given JavaScript on the currently visible HTML resource.

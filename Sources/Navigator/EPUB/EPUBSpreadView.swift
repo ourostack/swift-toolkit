@@ -267,6 +267,36 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         fatalError("loadSpread() must be implemented in subclasses")
     }
 
+    /// Whether a stalled load of this kind of spread can be started again (`reloadStalledLoad()`): only for spreads
+    /// that load their resource with a navigation of their own.
+    class var reloadsStalledLoad: Bool {
+        false
+    }
+
+    /// Loads the spread's resource again, for an app that has seen its load stall: no `spreadLoaded` yet, and nothing
+    /// changing for longer than a healthy load takes (gatefold#94). Stops the load under way, drops the HTML the
+    /// server keeps (its cached resource memoizes a read and a transform that may never end, so asking it again would
+    /// wait on the same stall), and loads the resource again in the same web view, with its spinner turning. Messages
+    /// are ignored until the new load commits, as for a reused web view. False, and nothing done, for a spread that
+    /// has loaded, was cleared, or can't load again.
+    func reloadStalledLoad() -> Bool {
+        guard Self.reloadsStalledLoad, !isCleared, !isSpreadLoaded else {
+            return false
+        }
+        trace("reloading spread \(spread.first.link.href): its load stalled")
+        webView.stopLoading()
+        viewModel.server.clearResourceCache { _, mediaType in mediaType.isHTML }
+        activityIndicatorView?.startAnimating()
+        ownLoad = nil
+        awaitsOwnCommit = true
+        loadSpread()
+        // A load that began no navigation has nothing to commit: messages are heard again.
+        if ownLoad == nil {
+            awaitsOwnCommit = false
+        }
+        return true
+    }
+
     /// Evaluates the given JavaScript into the resource's HTML page.
     @discardableResult
     func evaluateScript(_ script: String, inHREF href: AnyURL? = nil) async -> Result<Any, Error> {

@@ -39,6 +39,11 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         true
     }
 
+    /// Its load is a navigation of its own, which can be started again.
+    override class var reloadsStalledLoad: Bool {
+        true
+    }
+
     override func clear() {
         super.clear()
         endHold(stop: "cleared")
