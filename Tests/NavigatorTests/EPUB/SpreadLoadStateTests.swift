@@ -118,6 +118,17 @@ import Testing
         #expect(state.hearsMessages)
     }
 
+    /// A reused web view whose load began no navigation still shows the spread before's document: a reload of it that
+    /// fails before it commits leaves that document, still not heard.
+    @Test func aReusedWebViewWithNoNavigationStillDoesntShowItsOwnDocument() {
+        var state = SpreadLoadState(reusedWebView: true)
+        state.startedWithoutNavigation()
+        let r14 = state.reload(reloadable: true)
+        #expect(r14)
+        state.failedBeforeCommit(ownLoad: true)
+        #expect(!state.hearsMessages)
+    }
+
     /// A load that began no navigation has nothing to commit: messages are heard at once.
     @Test func aLoadWithNoNavigationHearsMessages() {
         var state = SpreadLoadState(reusedWebView: true)
@@ -196,6 +207,16 @@ import Testing
         let askedURL = try #require(URL(string: asked))
         requests.expect(expectedURL, in: ObjectIdentifier(web))
         _ = requests.started(askedURL, in: ObjectIdentifier(web))
+        #expect(requests[ObjectIdentifier(web)] == .init(reached: true, finished: false))
+    }
+
+    /// An escape that isn't UTF-8 decodes to no path at all: two such files are still two documents.
+    @Test func filesWhoseEscapesArentUTF8AreStillTwoDocuments() {
+        var requests = DocumentRequests()
+        requests.expect(URL(string: "readium://book/OEBPS/caf%E9.xhtml")!, in: ObjectIdentifier(web))
+        _ = requests.started(URL(string: "readium://book/OEBPS/th%E9.xhtml")!, in: ObjectIdentifier(web))
+        #expect(requests[ObjectIdentifier(web)] == .init(reached: false, finished: false))
+        _ = requests.started(URL(string: "readium://book/OEBPS/caf%E9.xhtml")!, in: ObjectIdentifier(web))
         #expect(requests[ObjectIdentifier(web)] == .init(reached: true, finished: false))
     }
 
