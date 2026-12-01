@@ -968,15 +968,22 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         paginationView?.isScrollEnabled = isPaginationViewScrollingEnabled
     }
 
-    /// A spread laid out now: who it is, its web view, whether its load is done (its script sent `spreadLoaded`), and
-    /// whether a stalled load of it can be started again (`reloadStalledSpread(in:)`).
+    /// A spread laid out now: who it is, its web view, whether its load is done (its script sent `spreadLoaded`),
+    /// whether a stalled load of it can be started again (`reloadStalledSpread(in:)`), and where its document's
+    /// request stands.
     public struct SpreadLoad {
-        /// This spread, and no other: a web view goes from a spread taken down to the next one laid out, with its
-        /// own load, so the web view alone doesn't tell one load from the next.
-        public let id: ObjectIdentifier
+        /// This spread, and no other, for as long as the app runs: a web view goes from a spread taken down to the
+        /// next one laid out, and a spread view freed can be followed by another at the same address, so neither the
+        /// web view nor the object tells one spread from the next. A reload keeps it.
+        public let id: Int
         public let webView: WKWebView
         public let isLoaded: Bool
         public let canReload: Bool
+        /// The request for the spread's document reached the navigator's server. Until it has, a still load is
+        /// WebKit's (a page process still starting, say), which a reload doesn't help.
+        public let requestReached: Bool
+        /// The server finished answering it, with the document or an error.
+        public let responseFinished: Bool
     }
 
     /// The spreads laid out now, on screen and beside it. An app watches the ones still loading to see a load stall
@@ -984,11 +991,14 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     public var spreadLoads: [SpreadLoad] {
         (paginationView?.loadedViews ?? [:]).values.compactMap { view in
             guard let spreadView = view as? EPUBSpreadView, !spreadView.isCleared else { return nil }
+            let request = spreadView.documentRequest
             return SpreadLoad(
-                id: ObjectIdentifier(spreadView),
+                id: spreadView.loadID,
                 webView: spreadView.webView,
                 isLoaded: spreadView.isSpreadLoaded,
-                canReload: type(of: spreadView).reloadsStalledLoad
+                canReload: type(of: spreadView).reloadsStalledLoad,
+                requestReached: request?.reached ?? false,
+                responseFinished: request?.finished ?? false
             )
         }
     }
