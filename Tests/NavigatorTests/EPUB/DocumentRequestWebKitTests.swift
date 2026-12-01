@@ -39,7 +39,7 @@ final class DocumentRequestWebKitTests: XCTestCase {
         }
     }
 
-    func testADocumentWhoseNameWebKitMayWriteAnotherWayIsSeenReachingTheServerAndFinishing() throws {
+    func testADocumentWhoseNameWebKitMayWriteAnotherWayIsSeenReachingTheServerAndFinishing() {
         let server = WebViewServer(scheme: "readium", formatSniffer: DefaultFormatSniffer())
         let base = server.serve(at: UUID().uuidString) { _ in
             (DataResource(string: "<!DOCTYPE html><html><body><p>Chapter</p></body></html>"), .xhtml)
