@@ -58,6 +58,12 @@ struct DocumentRequests {
         return lastSerial
     }
 
+    /// The web view whose document request `serial` is, if it is one: what the server tells as the document's request
+    /// reaching it.
+    func document(of serial: Int) -> ObjectIdentifier? {
+        expected.first(where: { $0.value.serial == serial })?.key
+    }
+
     /// The server finished answering request `serial`, with a response or an error. The web view whose document it
     /// answered, if it was a document's; nil for any other request.
     @discardableResult

@@ -1008,6 +1008,12 @@ open class EPUBNavigatorViewController: InputObservableViewController,
 
     /// How a spread's load moved on (`spreadLoadChanged`).
     public enum SpreadLoadEvent: Equatable, Sendable {
+        /// The spread was laid out and began loading: the first event of each spread, told before its web view can
+        /// have asked for anything.
+        case began
+        /// The spread's document request reached the navigator's server, each time it does (a reload asks again). Told
+        /// only for a spread whose request the navigator follows (`SpreadLoad.requestReached`).
+        case requested
         /// The navigator's server finished answering the spread's document request, with the document or an error.
         /// Told only for a spread whose request the navigator follows (`SpreadLoad.requestReached`).
         case answered
@@ -1365,6 +1371,7 @@ extension EPUBNavigatorViewController: PaginationViewDelegate {
         )
         spreadView.delegate = self
         spreadView.animatesLoadingIndicator = animatesLoadingIndicator
+        spreadLoadChanged?(spreadLoad(of: spreadView), .began)
 
         let userContentController = spreadView.webView.configuration.userContentController
         delegate?.navigator(self, setupUserScripts: userContentController)

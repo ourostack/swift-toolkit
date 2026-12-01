@@ -129,12 +129,24 @@ import WebKit
     /// Who is told that each web view's document was answered, until it is or the web view loads another.
     private var documentAnswered: [ObjectIdentifier: @MainActor () -> Void] = [:]
 
+    /// Who is told that each web view's document request reached this server, until the web view loads another.
+    private var documentReached: [ObjectIdentifier: @MainActor () -> Void] = [:]
+
     /// A spread began loading its document `url` in `webView`. `answered` is called once, when the server has finished
     /// answering the document's request, with the document or an error (never for a request WebKit stopped).
-    func expectDocument(_ url: URL, in webView: WKWebView, answered: (@MainActor () -> Void)? = nil) {
+    /// `reached` is called each time the document's request reaches the server: once for each load of it, so a load
+    /// started again (a reload) tells it again.
+    /// Both are optional closures, so a caller names each: a trailing closure would be taken as `reached`.
+    func expectDocument(
+        _ url: URL,
+        in webView: WKWebView,
+        answered: (@MainActor () -> Void)? = nil,
+        reached: (@MainActor () -> Void)? = nil
+    ) {
         let id = ObjectIdentifier(webView)
         documentRequests.expect(url, in: id)
         documentAnswered[id] = answered
+        documentReached[id] = reached
     }
 
     /// Whether the request for the document `webView`'s spread waits on reached this server, and finished.
@@ -147,6 +159,9 @@ import WebKit
     func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
         let taskID = ObjectIdentifier(urlSchemeTask)
         let serial = urlSchemeTask.request.url.map { documentRequests.started($0, in: ObjectIdentifier(webView)) }
+        if let serial, let document = documentRequests.document(of: serial) {
+            documentReached[document]?()
+        }
         activeTasks[taskID] = Task {
             await serve(urlSchemeTask)
             // A request WebKit stopped was never answered: it stays unfinished.
