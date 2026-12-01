@@ -76,7 +76,17 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         activityIndicatorView?.layer.speed = animatesLoadingIndicator ? 1 : 0
     }
 
-    private(set) var isSpreadLoaded = false
+    /// The spread's load: its id, whether it is done, which messages it hears (`SpreadLoadState`).
+    private var load: SpreadLoadState
+    var isSpreadLoaded: Bool {
+        load.isLoaded
+    }
+
+    /// This spread's id, its own for as long as the app runs: an app tells one spread's load from the next by it.
+    var loadID: Int {
+        load.id
+    }
+
     private var spreadLoadTask: Task<Void, Never>?
 
     required init(
@@ -93,7 +103,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         // (`WebViewReuse`); a cold process would hold its load for seconds.
         let reused = Self.reusesWebView ? viewModel.reusableWebViews.take() : nil
         webView = reused.map(Self.prepareForReuse) ?? Self.makeWebView(viewModel: viewModel)
-        awaitsOwnCommit = reused != nil
+        load = SpreadLoadState(reusedWebView: reused != nil)
 
         super.init(frame: .zero)
 
@@ -174,14 +184,18 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         return webView
     }
 
-    /// A reused web view still holds the document of the spread before: until
-    /// this spread's own load commits, any message is that document's, never
-    /// this spread's.
-    private var awaitsOwnCommit = false
-
     /// The navigation that loads this spread's resource, when the spread loads
-    /// it with one (`awaitsOwnCommit`).
+    /// it with one. A reused web view still holds the document of the spread
+    /// before, and a reload the stalled one: until this navigation commits, any
+    /// message is that document's (`SpreadLoadState.hearsMessages`).
     var ownLoad: WKNavigation?
+
+    /// Where the request for this spread's document stands, when the spread
+    /// waits on one: whether it reached the navigator's server, and whether
+    /// its response finished.
+    var documentRequest: DocumentRequests.Request? {
+        viewModel.server.documentRequest(in: webView)
+    }
 
     /// Called when the spread view is removed from the view hierarchy, to
     /// clear pending operations and retain cycles.
@@ -190,6 +204,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         // spread that took this web view.
         guard !isCleared else { return }
         isCleared = true
+        load.clear()
         webView.stopLoading()
 
         spreadLoadTask?.cancel()
@@ -265,6 +280,38 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 
     func loadSpread() {
         fatalError("loadSpread() must be implemented in subclasses")
+    }
+
+    /// Whether a stalled load of this kind of spread can be started again (`reloadStalledLoad()`): only for spreads
+    /// that load their resource with a navigation of their own.
+    class var reloadsStalledLoad: Bool {
+        false
+    }
+
+    /// Loads the spread's resource again, for an app that has seen its load stall: no `spreadLoaded` yet, and nothing
+    /// changing for longer than a healthy load takes (gatefold#94). Stops the load under way, drops the HTML the
+    /// server keeps (its cached resource memoizes a read and a transform that may never end, so asking it again would
+    /// wait on the same stall), and loads the resource again in the same web view, with its spinner turning. Messages
+    /// are ignored until the new load commits, as for a reused web view. False, and nothing done, for a spread that
+    /// has loaded, was cleared, or can't load again.
+    func reloadStalledLoad() -> Bool {
+        guard load.reload(reloadable: Self.reloadsStalledLoad) else {
+            return false
+        }
+        trace("reloading spread \(spread.first.link.href): its load stalled")
+        webView.stopLoading()
+        // A `spreadLoaded` already heard is the old document's: its task, if it has yet to run, marks nothing
+        // loaded (`SpreadLoadState.loaded(generation:)`).
+        spreadLoadTask?.cancel()
+        spreadLoadTask = nil
+        viewModel.server.clearResourceCache { _, mediaType in mediaType.isHTML }
+        activityIndicatorView?.startAnimating()
+        ownLoad = nil
+        loadSpread()
+        if ownLoad == nil {
+            load.startedWithoutNavigation()
+        }
+        return true
     }
 
     /// Evaluates the given JavaScript into the resource's HTML page.
@@ -512,8 +559,12 @@ class EPUBSpreadView: UIView, Loggable, PageView {
             return
         }
         spreadLoadTask?.cancel()
+        let generation = load.generation
         spreadLoadTask = Task { @MainActor in
-            isSpreadLoaded = true
+            guard load.loaded(generation: generation) else {
+                trace("spread \(spread.first.link.href)'s load message was from before its reload: ignored")
+                return
+            }
             applySettings()
             await spreadDidLoad()
             await delegate?.spreadViewDidLoad(self)
@@ -752,7 +803,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 extension EPUBSpreadView: WKScriptMessageHandler {
     /// Handles incoming calls from JS.
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard !awaitsOwnCommit, let handler = JSMessages[message.name] else {
+        guard load.hearsMessages, let handler = JSMessages[message.name] else {
             return
         }
         handler(message.body)
@@ -764,14 +815,17 @@ extension EPUBSpreadView: WKNavigationDelegate {
         log(.error, error)
     }
 
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        log(.error, error)
+        load.failedBeforeCommit(ownLoad: navigation === ownLoad)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         activityIndicatorTimeout.navigationDidFinish()
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        if navigation === ownLoad {
-            awaitsOwnCommit = false
-        }
+        load.committed(ownLoad: navigation === ownLoad)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {

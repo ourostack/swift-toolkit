@@ -121,12 +121,31 @@ import WebKit
         resourceCache.remove(where: predicate)
     }
 
+    // MARK: - Document requests
+
+    /// The document request each spread's web view waits on (`DocumentRequests`).
+    private var documentRequests = DocumentRequests()
+
+    /// A spread began loading its document `url` in `webView`.
+    func expectDocument(_ url: URL, in webView: WKWebView) {
+        documentRequests.expect(url, in: ObjectIdentifier(webView))
+    }
+
+    /// Whether the request for the document `webView`'s spread waits on reached this server, and finished.
+    func documentRequest(in webView: WKWebView) -> DocumentRequests.Request? {
+        documentRequests[ObjectIdentifier(webView)]
+    }
+
     // MARK: - WKURLSchemeHandler
 
     func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
         let taskID = ObjectIdentifier(urlSchemeTask)
+        let serial = urlSchemeTask.request.url.map { documentRequests.started($0, in: ObjectIdentifier(webView)) }
         activeTasks[taskID] = Task {
             await serve(urlSchemeTask)
+            if let serial {
+                documentRequests.finished(serial)
+            }
             _ = activeTasks.removeValue(forKey: taskID)
         }
     }
