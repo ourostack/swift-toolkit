@@ -126,9 +126,15 @@ import WebKit
     /// The document request each spread's web view waits on (`DocumentRequests`).
     private var documentRequests = DocumentRequests()
 
-    /// A spread began loading its document `url` in `webView`.
-    func expectDocument(_ url: URL, in webView: WKWebView) {
-        documentRequests.expect(url, in: ObjectIdentifier(webView))
+    /// Who is told that each web view's document was answered, until it is or the web view loads another.
+    private var documentAnswered: [ObjectIdentifier: @MainActor () -> Void] = [:]
+
+    /// A spread began loading its document `url` in `webView`. `answered` is called once, when the server has finished
+    /// answering the document's request, with the document or an error (never for a request WebKit stopped).
+    func expectDocument(_ url: URL, in webView: WKWebView, answered: (@MainActor () -> Void)? = nil) {
+        let id = ObjectIdentifier(webView)
+        documentRequests.expect(url, in: id)
+        documentAnswered[id] = answered
     }
 
     /// Whether the request for the document `webView`'s spread waits on reached this server, and finished.
@@ -144,8 +150,8 @@ import WebKit
         activeTasks[taskID] = Task {
             await serve(urlSchemeTask)
             // A request WebKit stopped was never answered: it stays unfinished.
-            if let serial, !Task.isCancelled {
-                documentRequests.finished(serial)
+            if let serial, !Task.isCancelled, let document = documentRequests.finished(serial) {
+                documentAnswered.removeValue(forKey: document)?()
             }
             _ = activeTasks.removeValue(forKey: taskID)
         }

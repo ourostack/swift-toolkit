@@ -94,7 +94,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         }
         let url = viewModel.url(to: spread.first.link)
         watchNativeScroll()
-        viewModel.server.expectDocument(url.url, in: webView)
+        viewModel.server.expectDocument(url.url, in: webView) { [weak self] in self?.loadDid(.answered) }
         ownLoad = webView.load(URLRequest(url: url.url))
     }
 
