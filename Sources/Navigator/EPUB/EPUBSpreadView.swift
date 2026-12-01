@@ -285,6 +285,8 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         }
         trace("reloading spread \(spread.first.link.href): its load stalled")
         webView.stopLoading()
+        spreadLoadTask?.cancel()
+        spreadLoadTask = nil
         viewModel.server.clearResourceCache { _, mediaType in mediaType.isHTML }
         activityIndicatorView?.startAnimating()
         ownLoad = nil

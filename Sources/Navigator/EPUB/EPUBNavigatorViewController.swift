@@ -968,18 +968,28 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         paginationView?.isScrollEnabled = isPaginationViewScrollingEnabled
     }
 
-    /// A spread's web view and whether its load is done (its script sent `spreadLoaded`).
+    /// A spread laid out now: who it is, its web view, whether its load is done (its script sent `spreadLoaded`), and
+    /// whether a stalled load of it can be started again (`reloadStalledSpread(in:)`).
     public struct SpreadLoad {
+        /// This spread, and no other: a web view goes from a spread taken down to the next one laid out, with its
+        /// own load, so the web view alone doesn't tell one load from the next.
+        public let id: ObjectIdentifier
         public let webView: WKWebView
         public let isLoaded: Bool
+        public let canReload: Bool
     }
 
-    /// The spreads laid out now, on screen and beside it, each with its web view and whether it has loaded. An app
-    /// watches the ones still loading to see a load stall (`reloadStalledSpread(in:)`).
+    /// The spreads laid out now, on screen and beside it. An app watches the ones still loading to see a load stall
+    /// (`reloadStalledSpread(in:)`).
     public var spreadLoads: [SpreadLoad] {
         (paginationView?.loadedViews ?? [:]).values.compactMap { view in
             guard let spreadView = view as? EPUBSpreadView, !spreadView.isCleared else { return nil }
-            return SpreadLoad(webView: spreadView.webView, isLoaded: spreadView.isSpreadLoaded)
+            return SpreadLoad(
+                id: ObjectIdentifier(spreadView),
+                webView: spreadView.webView,
+                isLoaded: spreadView.isSpreadLoaded,
+                canReload: type(of: spreadView).reloadsStalledLoad
+            )
         }
     }
 
