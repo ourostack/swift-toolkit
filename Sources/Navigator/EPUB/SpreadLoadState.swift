@@ -51,9 +51,9 @@ import Foundation
     }
 
     /// The spread's load began no navigation: there is nothing to commit.
+    /// A reused web view still shows the spread before's document then, so a reload's failure leaves that one.
     mutating func startedWithoutNavigation() {
         awaitsOwnCommit = false
-        showsOwnDocument = true
     }
 
     /// The spread's script said it loaded, in the load `generation` it was heard in. True when that is the load under
@@ -137,8 +137,10 @@ struct DocumentRequests {
         let standard = url.standardized
         let scheme = standard.scheme?.lowercased() ?? ""
         let host = standard.host?.lowercased() ?? ""
-        // `path` comes decoded; iOS 15 has no `path(percentEncoded:)`.
-        let path = standard.path
+        // `path` comes decoded; iOS 15 has no `path(percentEncoded:)`. An escape that isn't UTF-8 decodes to no path,
+        // so such a path is kept as written.
+        let encoded = URLComponents(url: standard, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
+        let path = standard.path.isEmpty ? encoded : standard.path
         let query = standard.query.map { "?" + ($0.removingPercentEncoding ?? $0) } ?? ""
         return "\(scheme)://\(host)\(path)\(query)"
     }
