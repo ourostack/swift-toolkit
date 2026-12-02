@@ -985,6 +985,9 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         /// The server finished answering it, with the document or an error; a request WebKit stopped never finishes.
         /// Nil as `requestReached` is.
         public let responseFinished: Bool?
+        /// The spread's own navigation committed: the web view took its document in. Until then it still shows what
+        /// it showed before. Nil when the spread loads with no navigation of its own (a fixed layout's).
+        public let committed: Bool?
     }
 
     /// The spreads laid out now, on screen and beside it, and where each one's load stands.
@@ -1002,7 +1005,8 @@ open class EPUBNavigatorViewController: InputObservableViewController,
             webView: spreadView.webView,
             isLoaded: spreadView.isSpreadLoaded,
             requestReached: request?.reached,
-            responseFinished: request?.finished
+            responseFinished: request?.finished,
+            committed: spreadView.ownLoadCommitted
         )
     }
 
