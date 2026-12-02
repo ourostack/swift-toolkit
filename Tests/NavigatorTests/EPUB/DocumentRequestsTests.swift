@@ -142,3 +142,107 @@ import Testing
         #expect(requests[ObjectIdentifier(web)] == nil)
     }
 }
+
+/// How far the server got answering a document's request, and whether WebKit stopped it: where a request that reached
+/// the server and was never answered stands (gatefold#94).
+@MainActor struct DocumentServeTests {
+    private let web = NSObject()
+    private let other = NSObject()
+    private let chapter = URL(string: "readium://book/OEBPS/chapter1.xhtml")!
+
+    @Test func aRequestNotYetMadeHasNoServe() {
+        var requests = DocumentRequests()
+        requests.expect(chapter, in: ObjectIdentifier(web))
+        #expect(requests.serve(of: ObjectIdentifier(web)) == nil)
+    }
+
+    @Test func aRequestThatReachedTheServerHasStarted() {
+        var requests = DocumentRequests()
+        requests.expect(chapter, in: ObjectIdentifier(web))
+        _ = requests.started(chapter, in: ObjectIdentifier(web))
+        #expect(requests.serve(of: ObjectIdentifier(web)) == DocumentServe(stage: .started, cacheHit: nil, stopped: false))
+    }
+
+    /// Each step is recorded as it happens, with where the resource came from.
+    @Test func eachStepIsRecordedAsItHappens() {
+        var requests = DocumentRequests()
+        requests.expect(chapter, in: ObjectIdentifier(web))
+        let serial = requests.started(chapter, in: ObjectIdentifier(web))
+        requests.lookedUp(serial, hit: false)
+        #expect(requests.serve(of: ObjectIdentifier(web)) == DocumentServe(stage: .started, cacheHit: false))
+        requests.reached(.resourceReady, of: serial)
+        #expect(requests.serve(of: ObjectIdentifier(web))?.stage == .resourceReady)
+        requests.reached(.lengthRead, of: serial)
+        #expect(requests.serve(of: ObjectIdentifier(web))?.stage == .lengthRead)
+        requests.reached(.readDone, of: serial)
+        #expect(requests.serve(of: ObjectIdentifier(web))?.stage == .readDone)
+        requests.reached(.responseSent, of: serial)
+        #expect(requests.serve(of: ObjectIdentifier(web)) == DocumentServe(stage: .responseSent, cacheHit: false))
+    }
+
+    /// A step noted late never takes the serve back.
+    @Test func aStepNeverGoesBack() {
+        var requests = DocumentRequests()
+        requests.expect(chapter, in: ObjectIdentifier(web))
+        let serial = requests.started(chapter, in: ObjectIdentifier(web))
+        requests.reached(.readDone, of: serial)
+        requests.reached(.resourceReady, of: serial)
+        #expect(requests.serve(of: ObjectIdentifier(web))?.stage == .readDone)
+    }
+
+    /// WebKit stopping the request is kept with the stage it stood at.
+    @Test func aStoppedRequestKeepsItsStage() {
+        var requests = DocumentRequests()
+        requests.expect(chapter, in: ObjectIdentifier(web))
+        let serial = requests.started(chapter, in: ObjectIdentifier(web))
+        requests.lookedUp(serial, hit: true)
+        requests.reached(.resourceReady, of: serial)
+        requests.stopped(serial)
+        #expect(requests.serve(of: ObjectIdentifier(web)) == DocumentServe(stage: .resourceReady, cacheHit: true, stopped: true))
+    }
+
+    /// A stopped request's stage is where it stood when WebKit stopped it: the server's stopped work finishing
+    /// later does not move it.
+    @Test func aStoppedRequestsStageStaysWhereItStood() {
+        var requests = DocumentRequests()
+        requests.expect(chapter, in: ObjectIdentifier(web))
+        let serial = requests.started(chapter, in: ObjectIdentifier(web))
+        requests.stopped(serial)
+        requests.lookedUp(serial, hit: false)
+        requests.reached(.readDone, of: serial)
+        #expect(requests.serve(of: ObjectIdentifier(web)) == DocumentServe(stage: .started, cacheHit: false, stopped: true))
+    }
+
+    /// Steps of a stylesheet's request, another web view's, or the web view's earlier load are not the document's.
+    @Test func anotherRequestsStepsAreNotTheDocuments() {
+        var requests = DocumentRequests()
+        requests.expect(chapter, in: ObjectIdentifier(web))
+        let earlier = requests.started(chapter, in: ObjectIdentifier(web))
+        requests.expect(chapter, in: ObjectIdentifier(web))
+        let css = requests.started(URL(string: "readium://book/OEBPS/style.css")!, in: ObjectIdentifier(web))
+        let elsewhere = requests.started(chapter, in: ObjectIdentifier(other))
+        let document = requests.started(chapter, in: ObjectIdentifier(web))
+        for serial in [earlier, css, elsewhere] {
+            requests.lookedUp(serial, hit: true)
+            requests.reached(.responseSent, of: serial)
+            requests.stopped(serial)
+        }
+        #expect(requests.serve(of: ObjectIdentifier(web)) == DocumentServe())
+        requests.reached(.lengthRead, of: document)
+        #expect(requests.serve(of: ObjectIdentifier(web))?.stage == .lengthRead)
+    }
+
+    /// A web view's next load starts its serve afresh: the earlier load's steps are not its.
+    @Test func aNextLoadStartsAfresh() {
+        var requests = DocumentRequests()
+        requests.expect(chapter, in: ObjectIdentifier(web))
+        let earlier = requests.started(chapter, in: ObjectIdentifier(web))
+        requests.lookedUp(earlier, hit: false)
+        requests.reached(.readDone, of: earlier)
+        requests.stopped(earlier)
+        requests.expect(chapter, in: ObjectIdentifier(web))
+        #expect(requests.serve(of: ObjectIdentifier(web)) == nil)
+        _ = requests.started(chapter, in: ObjectIdentifier(web))
+        #expect(requests.serve(of: ObjectIdentifier(web)) == DocumentServe())
+    }
+}

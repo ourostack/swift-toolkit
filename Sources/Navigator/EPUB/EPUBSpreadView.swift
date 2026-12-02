@@ -209,6 +209,12 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         viewModel.server.documentRequest(in: webView)
     }
 
+    /// How far the navigator's server got answering that request, and
+    /// whether WebKit stopped it; nil until it reached the server.
+    var documentServe: DocumentServe? {
+        viewModel.server.documentServe(in: webView)
+    }
+
     /// Called when the spread view is removed from the view hierarchy, to
     /// clear pending operations and retain cycles.
     func clear() {

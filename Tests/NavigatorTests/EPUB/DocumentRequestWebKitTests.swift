@@ -121,4 +121,67 @@ final class DocumentRequestWebKitTests: XCTestCase {
         wait(1) { told.count > 1 }
         XCTAssertEqual(told, [.init(reached: true, finished: false)], "told once, as it reached the server and before its answer")
     }
+
+    /// The server records each step of a document's serve as it happens: the first load's resource from its route's
+    /// handler, the next load's from its cache, each to its response sent (gatefold#94).
+    func testADocumentsServeIsRecordedStepByStepAndItsNextLoadComesFromTheCache() {
+        let server = WebViewServer(scheme: "readium", formatSniffer: DefaultFormatSniffer())
+        let base = server.serve(at: UUID().uuidString) { _ in
+            (DataResource(string: "<!DOCTYPE html><html><body><p>Chapter</p></body></html>"), .xhtml)
+        }
+        let config = WKWebViewConfiguration()
+        config.setURLSchemeHandler(server, forURLScheme: "readium")
+        let navigation = Navigation()
+        let webView = WKWebView(frame: window.bounds, configuration: config)
+        webView.navigationDelegate = navigation
+        window.addSubview(webView)
+        defer { webView.removeFromSuperview() }
+
+        let url = Link(href: "OEBPS/chapter1.xhtml").url(relativeTo: base).url
+        server.expectDocument(url, in: webView)
+        XCTAssertNil(server.documentServe(in: webView), "nothing yet")
+        webView.load(URLRequest(url: url))
+        wait(60) { navigation.finished == 1 }
+        XCTAssertEqual(navigation.finished, 1, "the page loaded")
+        wait(5) { server.documentServe(in: webView)?.stage == .responseSent }
+        XCTAssertEqual(server.documentServe(in: webView), DocumentServe(stage: .responseSent, cacheHit: false, stopped: false))
+
+        server.expectDocument(url, in: webView)
+        webView.load(URLRequest(url: url))
+        wait(60) { navigation.finished == 2 }
+        XCTAssertEqual(navigation.finished, 2, "the page loaded again")
+        wait(5) { server.documentServe(in: webView)?.stage == .responseSent }
+        XCTAssertEqual(server.documentServe(in: webView), DocumentServe(stage: .responseSent, cacheHit: true, stopped: false))
+    }
+
+    /// A document's request WebKit stops while the server waits on its resource is recorded stopped, at the step it
+    /// stood at: the request a spread never got an answer to names where it stood and that WebKit gave it up
+    /// (gatefold#94).
+    func testADocumentsRequestWebKitStopsIsRecordedStoppedWhereItStood() {
+        let server = WebViewServer(scheme: "readium", formatSniffer: DefaultFormatSniffer())
+        var asked = false
+        let base = server.serve(at: UUID().uuidString) { _ in
+            asked = true
+            // A resource slow to come: the request is stopped while the server waits on it.
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
+            return (DataResource(string: "<!DOCTYPE html><html><body><p>Chapter</p></body></html>"), .xhtml)
+        }
+        let config = WKWebViewConfiguration()
+        config.setURLSchemeHandler(server, forURLScheme: "readium")
+        let webView = WKWebView(frame: window.bounds, configuration: config)
+        window.addSubview(webView)
+        defer { webView.removeFromSuperview() }
+
+        let url = Link(href: "OEBPS/chapter1.xhtml").url(relativeTo: base).url
+        server.expectDocument(url, in: webView)
+        webView.load(URLRequest(url: url))
+        wait(60) { asked }
+        XCTAssertTrue(asked, "the request reached the server")
+        XCTAssertEqual(server.documentServe(in: webView), DocumentServe(stage: .started, cacheHit: false, stopped: false), "waiting on its resource")
+
+        webView.stopLoading()
+        wait(5) { server.documentServe(in: webView)?.stopped == true }
+        XCTAssertEqual(server.documentServe(in: webView), DocumentServe(stage: .started, cacheHit: false, stopped: true))
+        XCTAssertEqual(server.documentRequest(in: webView), .init(reached: true, finished: false), "never answered")
+    }
 }

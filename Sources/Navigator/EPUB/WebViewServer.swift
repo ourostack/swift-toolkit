@@ -103,8 +103,8 @@ import WebKit
 
     // MARK: - Active tasks & caching
 
-    /// Tracks active tasks for cancellation support.
-    private var activeTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// Tracks active tasks for cancellation support, each with its request's serial (`DocumentRequests`).
+    private var activeTasks: [ObjectIdentifier: (task: Task<Void, Never>, serial: Int?)] = [:]
 
     /// Bounded cache of buffered resources keyed by publication-relative URL.
     ///
@@ -154,6 +154,18 @@ import WebKit
         documentRequests[ObjectIdentifier(webView)]
     }
 
+    /// How far this server got answering the request for the document `webView`'s spread waits on, and whether
+    /// WebKit stopped it; nil until it reached this server.
+    func documentServe(in webView: WKWebView) -> DocumentServe? {
+        documentRequests.serve(of: ObjectIdentifier(webView))
+    }
+
+    /// Request `serial` finished `stage`: recorded as it happens, for a document's request (`DocumentServe`).
+    private func note(_ stage: DocumentServe.Stage, of serial: Int?) {
+        guard let serial else { return }
+        documentRequests.reached(stage, of: serial)
+    }
+
     // MARK: - WKURLSchemeHandler
 
     func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
@@ -162,26 +174,32 @@ import WebKit
         if let serial, let document = documentRequests.document(of: serial) {
             documentReached[document]?()
         }
-        activeTasks[taskID] = Task {
-            await serve(urlSchemeTask)
+        let task = Task {
+            await serve(urlSchemeTask, serial: serial)
             // A request WebKit stopped was never answered: it stays unfinished.
             if let serial, !Task.isCancelled, let document = documentRequests.finished(serial) {
                 documentAnswered.removeValue(forKey: document)?()
             }
             _ = activeTasks.removeValue(forKey: taskID)
         }
+        activeTasks[taskID] = (task, serial)
     }
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
         let taskID = ObjectIdentifier(urlSchemeTask)
-        activeTasks.removeValue(forKey: taskID)?.cancel()
+        guard let active = activeTasks.removeValue(forKey: taskID) else { return }
+        if let serial = active.serial {
+            documentRequests.stopped(serial)
+        }
+        active.task.cancel()
     }
 
     // MARK: - Serving
 
-    private func serve(_ urlSchemeTask: WKURLSchemeTask) async {
+    /// `serial` is the request's (`DocumentRequests`), whose steps are noted as they happen.
+    private func serve(_ urlSchemeTask: WKURLSchemeTask, serial: Int?) async {
         guard let requestURL = urlSchemeTask.request.url else {
-            await fail(urlSchemeTask, with: URLError(.badURL))
+            await fail(urlSchemeTask, with: URLError(.badURL), serial: serial)
             return
         }
 
@@ -192,7 +210,7 @@ import WebKit
                 guard route.baseURL.isEquivalentTo(requestURL) else {
                     continue
                 }
-                await serveFile(urlSchemeTask, at: file, requestURL: requestURL, allowCrossOrigin: true)
+                await serveFile(urlSchemeTask, at: file, requestURL: requestURL, allowCrossOrigin: true, serial: serial)
                 return
 
             case let .directory(directory):
@@ -203,7 +221,7 @@ import WebKit
                 else {
                     continue
                 }
-                await serveFile(urlSchemeTask, at: file, requestURL: requestURL, allowCrossOrigin: true)
+                await serveFile(urlSchemeTask, at: file, requestURL: requestURL, allowCrossOrigin: true, serial: serial)
                 return
 
             case let .resources(handler):
@@ -214,13 +232,14 @@ import WebKit
                     urlSchemeTask,
                     relativeURL: relativeURL,
                     handler: handler,
-                    requestURL: requestURL
+                    requestURL: requestURL,
+                    serial: serial
                 )
                 return
             }
         }
 
-        await fail(urlSchemeTask, with: URLError(.fileDoesNotExist))
+        await fail(urlSchemeTask, with: URLError(.fileDoesNotExist), serial: serial)
     }
 
     /// Serves a resource from a handler callback, with caching.
@@ -228,19 +247,24 @@ import WebKit
         _ urlSchemeTask: WKURLSchemeTask,
         relativeURL: RelativeURL,
         handler: @MainActor (RelativeURL) async -> (Resource, MediaType)?,
-        requestURL: URL
+        requestURL: URL,
+        serial: Int?
     ) async {
         // Reuse a cached buffered resource to benefit from forward-seek
         // optimization and read-ahead buffering, or create and cache a new
         // one.
         let resource: Resource
         let mediaType: MediaType
-        if let (cachedResource, cachedMediaType) = resourceCache[relativeURL] {
+        let cached = resourceCache[relativeURL]
+        if let serial {
+            documentRequests.lookedUp(serial, hit: cached != nil)
+        }
+        if let (cachedResource, cachedMediaType) = cached {
             resource = cachedResource
             mediaType = cachedMediaType
         } else {
             guard let (newResource, newMediaType) = await handler(relativeURL) else {
-                await fail(urlSchemeTask, with: URLError(.fileDoesNotExist))
+                await fail(urlSchemeTask, with: URLError(.fileDoesNotExist), serial: serial)
                 return
             }
             resource = newResource.buffered(size: 256 * 1024)
@@ -252,7 +276,8 @@ import WebKit
             resource,
             with: urlSchemeTask,
             mediaType: mediaType,
-            requestURL: requestURL
+            requestURL: requestURL,
+            serial: serial
         )
     }
 
@@ -265,14 +290,16 @@ import WebKit
         _ urlSchemeTask: WKURLSchemeTask,
         at file: FileURL,
         requestURL: URL,
-        allowCrossOrigin: Bool
+        allowCrossOrigin: Bool,
+        serial: Int?
     ) async {
         await serveResource(
             FileResource(file: file),
             with: urlSchemeTask,
             mediaType: mediaTypeFromURL(file),
             requestURL: requestURL,
-            allowCrossOrigin: allowCrossOrigin
+            allowCrossOrigin: allowCrossOrigin,
+            serial: serial
         )
     }
 
@@ -281,33 +308,39 @@ import WebKit
         with urlSchemeTask: WKURLSchemeTask,
         mediaType: MediaType?,
         requestURL: URL,
-        allowCrossOrigin: Bool = false
+        allowCrossOrigin: Bool = false,
+        serial: Int?
     ) async {
+        note(.resourceReady, of: serial)
         // Try to serve a byte range if the client requested one and the
         // resource length is known.
+        let totalLength = await (try? resource.estimatedLength().get()).flatMap { $0 }
+        note(.lengthRead, of: serial)
         if
-            let totalLength = await (try? resource.estimatedLength().get()).flatMap({ $0 }),
+            let totalLength,
             let range = urlSchemeTask.request.byteRange(in: totalLength)
         {
             let result = await resource.read(range: range)
+            note(.readDone, of: serial)
             switch result {
             case let .success(data):
-                await respond(urlSchemeTask, with: data, range: range, totalLength: totalLength, mediaType: mediaType, url: requestURL, allowCrossOrigin: allowCrossOrigin)
+                await respond(urlSchemeTask, with: data, range: range, totalLength: totalLength, mediaType: mediaType, url: requestURL, allowCrossOrigin: allowCrossOrigin, serial: serial)
             case let .failure(error):
                 log(.error, "Failed to read resource \(requestURL.path) range \(range): \(error)")
-                await fail(urlSchemeTask, with: URLError(.resourceUnavailable))
+                await fail(urlSchemeTask, with: URLError(.resourceUnavailable), serial: serial)
             }
             return
         }
 
         // Full read fallback.
         let result = await resource.read()
+        note(.readDone, of: serial)
         switch result {
         case let .success(data):
-            await respond(urlSchemeTask, with: data, range: nil, totalLength: UInt64(data.count), mediaType: mediaType, url: requestURL, allowCrossOrigin: allowCrossOrigin)
+            await respond(urlSchemeTask, with: data, range: nil, totalLength: UInt64(data.count), mediaType: mediaType, url: requestURL, allowCrossOrigin: allowCrossOrigin, serial: serial)
         case let .failure(error):
             log(.error, "Failed to read resource \(requestURL.path): \(error)")
-            await fail(urlSchemeTask, with: URLError(.resourceUnavailable))
+            await fail(urlSchemeTask, with: URLError(.resourceUnavailable), serial: serial)
         }
     }
 
@@ -335,7 +368,8 @@ import WebKit
         totalLength: UInt64,
         mediaType: MediaType?,
         url: URL,
-        allowCrossOrigin: Bool
+        allowCrossOrigin: Bool,
+        serial: Int?
     ) async {
         var headers: [String: String] = [
             "Content-Length": "\(data.count)",
@@ -371,7 +405,7 @@ import WebKit
             httpVersion: "HTTP/1.1",
             headerFields: headers
         ) else {
-            await fail(urlSchemeTask, with: URLError(.unknown))
+            await fail(urlSchemeTask, with: URLError(.unknown), serial: serial)
             return
         }
 
@@ -381,11 +415,13 @@ import WebKit
         urlSchemeTask.didReceive(response)
         urlSchemeTask.didReceive(data)
         urlSchemeTask.didFinish()
+        note(.responseSent, of: serial)
     }
 
-    private func fail(_ urlSchemeTask: WKURLSchemeTask, with error: Error) async {
+    private func fail(_ urlSchemeTask: WKURLSchemeTask, with error: Error, serial: Int?) async {
         guard !Task.isCancelled else { return }
         urlSchemeTask.didFailWithError(error)
+        note(.responseSent, of: serial)
     }
 }
 
