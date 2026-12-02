@@ -985,6 +985,29 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         /// The server finished answering it, with the document or an error; a request WebKit stopped never finishes.
         /// Nil as `requestReached` is.
         public let responseFinished: Bool?
+        /// Where the spread's reload stands (`reloadSpread`); nil when it was never loaded again.
+        public let reload: SpreadReload?
+    }
+
+    /// Where a spread's reload stands (`reloadSpread`).
+    public enum SpreadReload: Equatable, Sendable {
+        /// The reload's navigation has begun and not committed: the page is still the first load's.
+        case provisional
+        /// The reload's navigation committed: the page, and any load message from now on, is the reload's.
+        case committed
+        /// The first load finished while the reload was still provisional: the reload was stopped before it could
+        /// replace the page that loaded, and that load counts (gatefold#880).
+        case stopped
+    }
+
+    /// Loads spread `id`'s document again in its own web view, following the reload's navigation (`SpreadLoad.reload`):
+    /// a load message before it commits is the first load's, and stops it. False when no spread laid out has that id,
+    /// or its first load never began.
+    public func reloadSpread(_ id: Int) -> Bool {
+        let spreadView = (paginationView?.loadedViews ?? [:]).values
+            .compactMap { $0 as? EPUBSpreadView }
+            .first { $0.loadID == id && !$0.isCleared }
+        return spreadView?.reloadDocument() ?? false
     }
 
     /// The spreads laid out now, on screen and beside it, and where each one's load stands.
@@ -1002,7 +1025,8 @@ open class EPUBNavigatorViewController: InputObservableViewController,
             webView: spreadView.webView,
             isLoaded: spreadView.isSpreadLoaded,
             requestReached: request?.reached,
-            responseFinished: request?.finished
+            responseFinished: request?.finished,
+            reload: spreadView.reloader.state
         )
     }
 

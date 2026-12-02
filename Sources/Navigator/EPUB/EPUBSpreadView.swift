@@ -191,6 +191,17 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     /// it with one (`awaitsOwnCommit`).
     var ownLoad: WKNavigation?
 
+    /// The spread's document loaded again by an app (`reloadDocument`), and
+    /// where that reload stands.
+    let reloader = SpreadReloader()
+
+    /// Loads the spread's document again in its web view. False when cleared,
+    /// or when its first load never began.
+    func reloadDocument() -> Bool {
+        guard !isCleared else { return false }
+        return reloader.reload(webView)
+    }
+
     /// Where the request for this spread's document stands, when the spread
     /// waits on one: whether it reached the navigator's server, and whether
     /// its response finished.
@@ -528,6 +539,10 @@ class EPUBSpreadView: UIView, Loggable, PageView {
             trace("spread \(spread.first.link.href) lost its load messages (losesSpreadLoadMessages)")
             return
         }
+        // A reload not yet committed: this is the first load's page, which loaded after all. It stays.
+        if reloader.pageLoaded(in: webView) {
+            trace("spread \(spread.first.link.href): its first load finished before its reload committed; the reload was stopped")
+        }
         spreadLoadTask?.cancel()
         spreadLoadTask = Task { @MainActor in
             isSpreadLoaded = true
@@ -786,26 +801,32 @@ extension EPUBSpreadView: WKScriptMessageHandler {
 extension EPUBSpreadView: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         log(.error, error)
-        if navigation === ownLoad { loadDid(.failed) }
+        if navigation === ownLoad || reloader.didFail(navigation) { loadDid(.failed) }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         log(.error, error)
-        if navigation === ownLoad { loadDid(.failed) }
+        if navigation === ownLoad || reloader.didFail(navigation) { loadDid(.failed) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         activityIndicatorTimeout.navigationDidFinish()
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        reloader.didStartProvisional(navigation, in: webView)
+    }
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        reloader.didCommit(navigation)
         if navigation === ownLoad {
             awaitsOwnCommit = false
         }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        var policy: WKNavigationActionPolicy = .allow
+        // A reload stopped before it started: the first load's page stays.
+        var policy: WKNavigationActionPolicy = reloader.allows(navigationAction) ? .allow : .cancel
 
         if navigationAction.navigationType == .linkActivated {
             if let url = navigationAction.request.url {
