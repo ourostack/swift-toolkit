@@ -189,7 +189,18 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 
     /// The navigation that loads this spread's resource, when the spread loads
     /// it with one (`awaitsOwnCommit`).
-    var ownLoad: WKNavigation?
+    var ownLoad: WKNavigation? {
+        get { ownLoadState.navigation }
+        set { ownLoadState.began(newValue) }
+    }
+
+    private let ownLoadState = OwnLoad()
+
+    /// Whether the spread's own load has committed (`OwnLoad`); nil when the
+    /// spread loads with no navigation of its own.
+    var ownLoadCommitted: Bool? {
+        ownLoad == nil ? nil : ownLoadState.committed
+    }
 
     /// Where the request for this spread's document stands, when the spread
     /// waits on one: whether it reached the navigator's server, and whether
@@ -799,6 +810,7 @@ extension EPUBSpreadView: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        ownLoadState.didCommit(navigation)
         if navigation === ownLoad {
             awaitsOwnCommit = false
         }
