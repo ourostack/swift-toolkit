@@ -18,6 +18,53 @@ import Foundation
     }
 }
 
+/// How far the navigator's server got answering a spread's document request, each step recorded as it happens, and
+/// whether WebKit stopped the request: where a request that reached the server and was never answered is stuck
+/// (gatefold#94). A request WebKit stopped is never answered, whatever stage it reached.
+public struct DocumentServe: Equatable, Sendable {
+    /// The serve's steps, in order. Each is the last one finished: `started` is a request still waiting on its
+    /// resource, from the server's cache or its route's handler.
+    public enum Stage: Int, Comparable, Sendable, CaseIterable, CustomStringConvertible {
+        /// The request reached the server.
+        case started
+        /// The resource is in hand: from the server's cache, or its route's handler returned it.
+        case resourceReady
+        /// Its length was read, to answer a byte range.
+        case lengthRead
+        /// Its bytes were read.
+        case readDone
+        /// The response was handed to WebKit, the document or an error.
+        case responseSent
+
+        public static func < (lhs: Stage, rhs: Stage) -> Bool {
+            lhs.rawValue < rhs.rawValue
+        }
+
+        public var description: String {
+            switch self {
+            case .started: "started"
+            case .resourceReady: "resource ready"
+            case .lengthRead: "length read"
+            case .readDone: "read done"
+            case .responseSent: "response sent"
+            }
+        }
+    }
+
+    /// The last step finished; for a request WebKit stopped, the last finished before it stopped it.
+    public var stage: Stage
+    /// Whether the resource came from the server's cache; nil until the server looked.
+    public var cacheHit: Bool?
+    /// WebKit stopped the request (`webView(_:stop:)`).
+    public var stopped: Bool
+
+    public init(stage: Stage = .started, cacheHit: Bool? = nil, stopped: Bool = false) {
+        self.stage = stage
+        self.cacheHit = cacheHit
+        self.stopped = stopped
+    }
+}
+
 /// The document request each web view's spread waits on, and whether it reached the navigator's server and its
 /// response finished: where a load an app sees stand still is stuck (gatefold#94). A request stuck before the server is
 /// WebKit's; one that reached it and never finished is the server's, or the publication's read beneath it.
@@ -32,6 +79,8 @@ struct DocumentRequests {
         var request = Request(reached: false, finished: false)
         /// The serial of the request that reached the server for it.
         var serial: Int?
+        /// How far the server got with that request.
+        var serve: DocumentServe?
     }
 
     private var expected: [ObjectIdentifier: Expected] = [:]
@@ -53,6 +102,7 @@ struct DocumentRequests {
         if var document = expected[webView], document.url == Self.key(url) {
             document.request = Request(reached: true, finished: false)
             document.serial = lastSerial
+            document.serve = DocumentServe()
             expected[webView] = document
         }
         return lastSerial
@@ -62,6 +112,38 @@ struct DocumentRequests {
     /// reaching it.
     func document(of serial: Int) -> ObjectIdentifier? {
         expected.first(where: { $0.value.serial == serial })?.key
+    }
+
+    /// How far the server got with the request of `webView`'s document; nil until it reached the server.
+    func serve(of webView: ObjectIdentifier) -> DocumentServe? {
+        expected[webView]?.serve
+    }
+
+    /// The server finished `stage` of request `serial`. A step never goes back: a late note of an earlier one keeps
+    /// the later. Once WebKit stopped the request its stage stays the one it stood at then, whatever the server's
+    /// stopped work finishes after. Any request but a document's current one is not followed.
+    mutating func reached(_ stage: DocumentServe.Stage, of serial: Int) {
+        update(serial) { serve in
+            guard !serve.stopped else { return }
+            serve.stage = max(serve.stage, stage)
+        }
+    }
+
+    /// The server looked for request `serial`'s resource in its cache.
+    mutating func lookedUp(_ serial: Int, hit: Bool) {
+        update(serial) { $0.cacheHit = hit }
+    }
+
+    /// WebKit stopped request `serial`.
+    mutating func stopped(_ serial: Int) {
+        update(serial) { $0.stopped = true }
+    }
+
+    private mutating func update(_ serial: Int, _ change: (inout DocumentServe) -> Void) {
+        guard let (webView, document) = expected.first(where: { $0.value.serial == serial }), var serve = document.serve
+        else { return }
+        change(&serve)
+        expected[webView]?.serve = serve
     }
 
     /// The server finished answering request `serial`, with a response or an error. The web view whose document it
