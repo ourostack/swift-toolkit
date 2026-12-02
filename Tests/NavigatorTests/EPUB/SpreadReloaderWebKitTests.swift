@@ -106,7 +106,7 @@ final class SpreadReloaderWebKitTests: XCTestCase {
             pictures += 1
             if pictures == 1 || race.holdsEveryPicture {
                 while held {
-                    try? await Task.sleep(for: .milliseconds(10))
+                    try? await Task.sleep(nanoseconds: 10_000_000)
                 }
             }
             return (DataResource(string: "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/>"), MediaType("image/svg+xml")!)
