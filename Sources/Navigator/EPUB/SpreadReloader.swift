@@ -5,6 +5,8 @@
 //
 
 import WebKit
+import os
+let reloadTrace = Logger(subsystem: "bot.ouro.gatefold", category: "reader")
 
 /// A spread's document loaded again, followed by the reload's own navigation (gatefold#858). Until that navigation
 /// commits, the page in the web view is still the first load's, and a load message is the first load's: the first load
@@ -34,21 +36,25 @@ final class SpreadReloader {
         self.navigation = navigation
         started = false
         state = .provisional
+        reloadTrace.notice("RTRACE reload issued, isLoading \(webView.isLoading, privacy: .public)")
         return true
     }
 
     /// Whether a navigation `action` may go ahead: not a reload this stopped before it started.
     func allows(_ action: WKNavigationAction) -> Bool {
-        !(action.navigationType == .reload && state == .stopped && navigation != nil && !started)
+        reloadTrace.notice("RTRACE policy type \(action.navigationType.rawValue, privacy: .public) state \(String(describing: self.state), privacy: .public) started \(self.started, privacy: .public) pending \(self.navigation != nil, privacy: .public)")
+        return !(action.navigationType == .reload && state == .stopped && navigation != nil && !started)
     }
 
     func didStartProvisional(_ navigation: WKNavigation, in webView: WKWebView) {
+        reloadTrace.notice("RTRACE provisional start, ours \(navigation === self.navigation, privacy: .public) state \(String(describing: self.state), privacy: .public)")
         guard navigation === self.navigation else { return }
         started = true
-        if state == .stopped { webView.stopLoading() }
+        if state == .stopped { reloadTrace.notice("RTRACE stopLoading at provisional start"); webView.stopLoading() }
     }
 
     func didCommit(_ navigation: WKNavigation) {
+        reloadTrace.notice("RTRACE commit, ours \(navigation === self.navigation, privacy: .public) state \(String(describing: self.state), privacy: .public)")
         guard navigation === self.navigation else { return }
         self.navigation = nil
         // Even one stopped too late: the page is the reload's now, and so is its next load message.
@@ -57,6 +63,7 @@ final class SpreadReloader {
 
     /// A navigation failed: true when it was the reload's, and not because it was stopped here.
     func didFail(_ navigation: WKNavigation) -> Bool {
+        reloadTrace.notice("RTRACE fail, ours \(navigation === self.navigation, privacy: .public) state \(String(describing: self.state), privacy: .public)")
         guard navigation === self.navigation else { return false }
         self.navigation = nil
         return state != .stopped
@@ -65,9 +72,17 @@ final class SpreadReloader {
     /// A load message came from `webView`'s page: true when it is the first load's, which stops a reload that has not
     /// committed, so the page that loaded stays.
     func pageLoaded(in webView: WKWebView) -> Bool {
+        reloadTrace.notice("RTRACE load message, state \(String(describing: self.state), privacy: .public) started \(self.started, privacy: .public) isLoading \(webView.isLoading, privacy: .public)")
         guard state == .provisional else { return false }
         state = .stopped
-        if started { webView.stopLoading() }
+        if started { reloadTrace.notice("RTRACE stopLoading at load message (started)"); webView.stopLoading() }
+        Task { @MainActor [weak webView] in
+            for s in [1, 5, 20] {
+                try? await Task.sleep(nanoseconds: UInt64(s) * 1_000_000_000)
+                reloadTrace.notice("RTRACE \(s, privacy: .public) s after stop: isLoading \(webView?.isLoading ?? false, privacy: .public) state \(String(describing: self.state), privacy: .public) started \(self.started, privacy: .public) pending \(self.navigation != nil, privacy: .public)")
+            }
+        }
+        reloadTrace.notice("RTRACE stopped, started \(self.started, privacy: .public), isLoading now \(webView.isLoading, privacy: .public)")
         return true
     }
 }

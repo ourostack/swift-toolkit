@@ -805,19 +805,23 @@ extension EPUBSpreadView: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        reloadTrace.notice("RTRACE fail provisional \((error as NSError).code, privacy: .public) isLoading \(webView.isLoading, privacy: .public)")
         log(.error, error)
         if navigation === ownLoad || reloader.didFail(navigation) { loadDid(.failed) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        reloadTrace.notice("RTRACE finish, own \(navigation === self.ownLoad, privacy: .public) isLoading \(webView.isLoading, privacy: .public)")
         activityIndicatorTimeout.navigationDidFinish()
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        reloadTrace.notice("RTRACE provisional any, own \(navigation === self.ownLoad, privacy: .public) url \(webView.url?.lastPathComponent ?? "-", privacy: .public)")
         reloader.didStartProvisional(navigation, in: webView)
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        reloadTrace.notice("RTRACE commit any, own \(navigation === self.ownLoad, privacy: .public)")
         reloader.didCommit(navigation)
         if navigation === ownLoad {
             awaitsOwnCommit = false
@@ -845,6 +849,7 @@ extension EPUBSpreadView: WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        reloadTrace.notice("RTRACE web content process terminated")
         delegate?.spreadViewDidTerminate()
     }
 }
