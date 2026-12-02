@@ -121,6 +121,70 @@ import WebKit
         resourceCache.remove(where: predicate)
     }
 
+    // MARK: - Tracing (gatefold#94)
+
+    /// Told each traced stage of each request (`EPUBNavigatorViewController.serverTrace`).
+    static var trace: (@MainActor (String) -> Void)?
+
+    /// Where each request under way stands: its number, path, whether it is a spread's document, its stage and when
+    /// it began and entered that stage.
+    private struct Traced {
+        var number: Int
+        var path: String
+        var document: Bool
+        var stage: String
+        var began: TimeInterval
+        var since: TimeInterval
+    }
+
+    private var traced: [ObjectIdentifier: Traced] = [:]
+    private var traceNumber = 0
+
+    private static func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    private func ms(_ from: TimeInterval) -> Int { Int((Self.now() - from) * 1000) }
+
+    private func say(_ t: Traced, _ what: String) {
+        Self.trace?("server: request \(t.number) (\(t.document ? "document " : "")\(t.path)) \(what) \(ms(t.began)) ms after it reached the server")
+    }
+
+    /// Request `task` entered `stage`. A document's stages are told as they come.
+    private func stage(_ task: WKURLSchemeTask, _ stage: String) {
+        let id = ObjectIdentifier(task)
+        guard Self.trace != nil, var t = traced[id] else { return }
+        t.stage = stage
+        t.since = Self.now()
+        traced[id] = t
+        if t.document { say(t, stage) }
+    }
+
+    /// Request `task` reached the server: traced from here, and told where it stands while it goes unanswered.
+    private func traceStart(_ task: WKURLSchemeTask, document: Bool) {
+        guard Self.trace != nil else { return }
+        let id = ObjectIdentifier(task)
+        traceNumber += 1
+        let start = Self.now()
+        let t = Traced(number: traceNumber, path: task.request.url?.path ?? "?", document: document,
+                       stage: "reached", began: start, since: start)
+        traced[id] = t
+        if document { say(t, "reached the server") }
+        let number = t.number
+        Task { @MainActor [weak self] in
+            for mark in [3, 15, 60] {
+                let at = start + TimeInterval(mark)
+                try? await Task.sleep(nanoseconds: UInt64(max(0, at - Self.now()) * 1_000_000_000))
+                guard let self, let t = self.traced[id], t.number == number else { return }
+                self.say(t, "still unanswered, in stage \(t.stage) for \(self.ms(t.since)) ms,")
+            }
+        }
+    }
+
+    /// Request `task` ended: answered, failed, or stopped by WebKit.
+    private func traceEnd(_ task: WKURLSchemeTask, _ how: String) {
+        guard let t = traced.removeValue(forKey: ObjectIdentifier(task)) else { return }
+        if t.document || Self.now() - t.began >= 3 { say(t, "\(how), from stage \(t.stage)") }
+    }
+
     // MARK: - Document requests
 
     /// The document request each spread's web view waits on (`DocumentRequests`).
@@ -159,11 +223,14 @@ import WebKit
     func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
         let taskID = ObjectIdentifier(urlSchemeTask)
         let serial = urlSchemeTask.request.url.map { documentRequests.started($0, in: ObjectIdentifier(webView)) }
-        if let serial, let document = documentRequests.document(of: serial) {
+        let document = serial.flatMap { documentRequests.document(of: $0) }
+        traceStart(urlSchemeTask, document: document != nil)
+        if let document {
             documentReached[document]?()
         }
         activeTasks[taskID] = Task {
             await serve(urlSchemeTask)
+            if Task.isCancelled { traceEnd(urlSchemeTask, "ended cancelled") }
             // A request WebKit stopped was never answered: it stays unfinished.
             if let serial, !Task.isCancelled, let document = documentRequests.finished(serial) {
                 documentAnswered.removeValue(forKey: document)?()
@@ -174,6 +241,7 @@ import WebKit
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
         let taskID = ObjectIdentifier(urlSchemeTask)
+        traceEnd(urlSchemeTask, activeTasks[taskID] == nil ? "stopped by WebKit, no task under way" : "stopped by WebKit")
         activeTasks.removeValue(forKey: taskID)?.cancel()
     }
 
@@ -210,6 +278,7 @@ import WebKit
                 guard let relativeURL = route.baseURL.relativize(requestURL) else {
                     continue
                 }
+                stage(urlSchemeTask, "routed to the publication")
                 await serveResource(
                     urlSchemeTask,
                     relativeURL: relativeURL,
@@ -236,9 +305,11 @@ import WebKit
         let resource: Resource
         let mediaType: MediaType
         if let (cachedResource, cachedMediaType) = resourceCache[relativeURL] {
+            stage(urlSchemeTask, "took the resource from the cache")
             resource = cachedResource
             mediaType = cachedMediaType
         } else {
+            stage(urlSchemeTask, "making the resource")
             guard let (newResource, newMediaType) = await handler(relativeURL) else {
                 await fail(urlSchemeTask, with: URLError(.fileDoesNotExist))
                 return
@@ -285,11 +356,14 @@ import WebKit
     ) async {
         // Try to serve a byte range if the client requested one and the
         // resource length is known.
+        stage(urlSchemeTask, "asking its length")
         if
             let totalLength = await (try? resource.estimatedLength().get()).flatMap({ $0 }),
             let range = urlSchemeTask.request.byteRange(in: totalLength)
         {
+            stage(urlSchemeTask, "reading \(range)")
             let result = await resource.read(range: range)
+            stage(urlSchemeTask, "read")
             switch result {
             case let .success(data):
                 await respond(urlSchemeTask, with: data, range: range, totalLength: totalLength, mediaType: mediaType, url: requestURL, allowCrossOrigin: allowCrossOrigin)
@@ -301,7 +375,9 @@ import WebKit
         }
 
         // Full read fallback.
+        stage(urlSchemeTask, "reading")
         let result = await resource.read()
+        stage(urlSchemeTask, "read")
         switch result {
         case let .success(data):
             await respond(urlSchemeTask, with: data, range: nil, totalLength: UInt64(data.count), mediaType: mediaType, url: requestURL, allowCrossOrigin: allowCrossOrigin)
@@ -381,11 +457,13 @@ import WebKit
         urlSchemeTask.didReceive(response)
         urlSchemeTask.didReceive(data)
         urlSchemeTask.didFinish()
+        traceEnd(urlSchemeTask, "answered \(statusCode), \(data.count) bytes")
     }
 
     private func fail(_ urlSchemeTask: WKURLSchemeTask, with error: Error) async {
         guard !Task.isCancelled else { return }
         urlSchemeTask.didFailWithError(error)
+        traceEnd(urlSchemeTask, "failed: \((error as? URLError)?.code.rawValue ?? 0)")
     }
 }
 

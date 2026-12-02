@@ -660,6 +660,16 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     /// (gatefold#780, #790). Set it before the navigator loads. Nil outside tests: nothing is watched.
     public static var reportsNativeScroll: ((EPUBNavigatorViewController, String, String) -> Void)?
 
+    /// Called with a line for each stage of how the navigators' servers handle a request: for a spread's document, each
+    /// stage (reached the server, route, resource made or taken from the cache, length, read, answered or failed, or
+    /// stopped by WebKit); for any request, where it stands once it has gone unanswered 3, 15 and 60 s. An app logs it
+    /// to tell where a request that reached the server and was never answered is held (gatefold#94). Nil: nothing is
+    /// traced.
+    public static var serverTrace: (@MainActor (String) -> Void)? {
+        get { WebViewServer.trace }
+        set { WebViewServer.trace = newValue }
+    }
+
     /// For tests: called with each spread's navigator and first resource `href`, at the spread's first load message.
     /// True makes that spread lose its script's load messages (`spreadLoadStarted`, `spreadLoaded`), as if the script
     /// never sent them. Its spinner then stops on the never-began-loading timeout, and the spread stays hidden at the
