@@ -180,6 +180,44 @@ import Testing
         #expect(requests.serve(of: ObjectIdentifier(web)) == DocumentServe(stage: .responseSent, cacheHit: false))
     }
 
+    /// The read's own steps come between its length and its read done: the publication's file opened, then its bytes
+    /// read before any transform (gatefold#94).
+    @Test func theReadsStepsComeBetweenItsLengthAndItsReadDone() {
+        #expect(DocumentServe.Stage.allCases == [.started, .resourceReady, .lengthRead, .fileOpened, .bodyRead, .readDone, .responseSent])
+        var requests = DocumentRequests()
+        requests.expect(chapter, in: ObjectIdentifier(web))
+        let serial = requests.started(chapter, in: ObjectIdentifier(web))
+        requests.reached(.lengthRead, of: serial)
+        requests.reached(.fileOpened, of: serial)
+        #expect(requests.serve(of: ObjectIdentifier(web))?.stage == .fileOpened)
+        requests.reached(.bodyRead, of: serial)
+        #expect(requests.serve(of: ObjectIdentifier(web))?.stage == .bodyRead)
+        #expect(DocumentServe.Stage.fileOpened.description == "file opened")
+        #expect(DocumentServe.Stage.bodyRead.description == "body read")
+    }
+
+    /// Each step keeps its time from the request reaching the server, so a serve that stands still says how long each
+    /// step before it took (gatefold#94). A step told from the reading task and noted later keeps the time it happened.
+    @Test func eachStepKeepsItsTimeFromTheRequestReachingTheServer() {
+        var requests = DocumentRequests()
+        requests.expect(chapter, in: ObjectIdentifier(web))
+        let start: TimeInterval = 1_000
+        let serial = requests.started(chapter, in: ObjectIdentifier(web), at: start)
+        requests.reached(.resourceReady, of: serial, at: start + 0.005)
+        requests.reached(.lengthRead, of: serial, at: start + 0.006)
+        requests.reached(.fileOpened, of: serial, at: start + 0.04)
+        requests.reached(.bodyRead, of: serial, at: start + 1.2)
+        let serve = requests.serve(of: ObjectIdentifier(web))
+        #expect(serve?.msSinceStart == [.started: 0, .resourceReady: 5, .lengthRead: 6, .fileOpened: 40, .bodyRead: 1_200])
+        // A step told late, after a later one, takes nothing back and keeps no time.
+        requests.reached(.fileOpened, of: serial, at: start + 1.3)
+        #expect(requests.serve(of: ObjectIdentifier(web))?.msSinceStart[.fileOpened] == 40)
+        // Once WebKit stopped it, nothing after is timed.
+        requests.stopped(serial)
+        requests.reached(.readDone, of: serial, at: start + 2.0)
+        #expect(requests.serve(of: ObjectIdentifier(web))?.msSinceStart[.readDone] == nil)
+    }
+
     /// A step noted late never takes the serve back.
     @Test func aStepNeverGoesBack() {
         var requests = DocumentRequests()

@@ -184,4 +184,82 @@ final class DocumentRequestWebKitTests: XCTestCase {
         XCTAssertEqual(server.documentServe(in: webView), DocumentServe(stage: .started, cacheHit: false, stopped: true))
         XCTAssertEqual(server.documentRequest(in: webView), .init(reached: true, finished: false), "never answered")
     }
+
+    /// A resource that tells the steps of its read it is given, then never finishes it: a book's file that opened and
+    /// never gave its bytes, or bytes read and a transform of them that never ends.
+    private actor StandingResource: Resource {
+        let steps: [ResourceReadStep]
+        init(_ steps: [ResourceReadStep]) { self.steps = steps }
+        nonisolated let sourceURL: AbsoluteURL? = nil
+        func estimatedLength() async -> ReadResult<UInt64?> { .success(nil) }
+        func properties() async -> ReadResult<ResourceProperties> { .success(ResourceProperties()) }
+        func stream(range: Range<UInt64>?, consume: @escaping (Data) -> Void) async -> ReadResult<Void> {
+            for step in steps { ResourceReadSteps.tell(step) }
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
+            return .failure(.decoding(DebugError("stood still")))
+        }
+    }
+
+    /// Loads a document served by `resource` and waits until its request reached the server and moved off `lengthRead`
+    /// or 5 s passed; then where its serve stands.
+    private func serveStanding(on resource: Resource) -> DocumentServe? {
+        let server = WebViewServer(scheme: "readium", formatSniffer: DefaultFormatSniffer())
+        let base = server.serve(at: UUID().uuidString) { _ in (resource, .xhtml) }
+        let config = WKWebViewConfiguration()
+        config.setURLSchemeHandler(server, forURLScheme: "readium")
+        let webView = WKWebView(frame: window.bounds, configuration: config)
+        window.addSubview(webView)
+        defer { webView.stopLoading(); webView.removeFromSuperview() }
+
+        let url = Link(href: "OEBPS/chapter1.xhtml").url(relativeTo: base).url
+        server.expectDocument(url, in: webView)
+        webView.load(URLRequest(url: url))
+        wait(60) { (server.documentServe(in: webView)?.stage ?? .started) >= .lengthRead }
+        wait(5) { (server.documentServe(in: webView)?.stage ?? .started) > .lengthRead }
+        return server.documentServe(in: webView)
+    }
+
+    /// A read whose book file opened and never gave its bytes stands at "file opened", with that step's time
+    /// (gatefold#94).
+    func testAReadWhoseFileOpenedAndNeverGaveItsBytesStandsAtFileOpened() {
+        let serve = serveStanding(on: StandingResource([.fileOpened]))
+        XCTAssertEqual(serve?.stage, .fileOpened)
+        XCTAssertNotNil(serve?.msSinceStart[.fileOpened], "the step is timed")
+        XCTAssertEqual(serve?.cacheHit, false)
+    }
+
+    /// A read whose bytes came and whose transform never ends stands at "body read": a stall in the transform, not
+    /// in the book's file (gatefold#94).
+    func testAReadWhoseBytesCameAndWhoseTransformNeverEndsStandsAtBodyRead() {
+        let serve = serveStanding(on: StandingResource([.fileOpened, .bodyRead]))
+        XCTAssertEqual(serve?.stage, .bodyRead)
+        XCTAssertNotNil(serve?.msSinceStart[.bodyRead], "the step is timed")
+        XCTAssertLessThanOrEqual(serve?.msSinceStart[.fileOpened] ?? 99_999, serve?.msSinceStart[.bodyRead] ?? 0)
+    }
+
+    /// Every step of a served document is timed, in order, from its request reaching the server (gatefold#94).
+    func testEveryStepOfAServedDocumentIsTimedInOrder() {
+        let server = WebViewServer(scheme: "readium", formatSniffer: DefaultFormatSniffer())
+        let base = server.serve(at: UUID().uuidString) { _ in
+            (DataResource(string: "<!DOCTYPE html><html><body><p>Chapter</p></body></html>"), .xhtml)
+        }
+        let config = WKWebViewConfiguration()
+        config.setURLSchemeHandler(server, forURLScheme: "readium")
+        let navigation = Navigation()
+        let webView = WKWebView(frame: window.bounds, configuration: config)
+        webView.navigationDelegate = navigation
+        window.addSubview(webView)
+        defer { webView.removeFromSuperview() }
+
+        let url = Link(href: "OEBPS/chapter1.xhtml").url(relativeTo: base).url
+        server.expectDocument(url, in: webView)
+        webView.load(URLRequest(url: url))
+        wait(60) { navigation.finished == 1 }
+        wait(5) { server.documentServe(in: webView)?.stage == .responseSent }
+        let times = server.documentServe(in: webView)?.msSinceStart ?? [:]
+        let steps: [DocumentServe.Stage] = [.started, .resourceReady, .lengthRead, .readDone, .responseSent]
+        XCTAssertEqual(Set(times.keys), Set(steps), "a data resource has no book file to open: its read's own steps are not told")
+        let inOrder = steps.compactMap { times[$0] }
+        XCTAssertEqual(inOrder, inOrder.sorted())
+    }
 }
