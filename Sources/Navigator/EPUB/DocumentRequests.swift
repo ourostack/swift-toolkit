@@ -29,9 +29,15 @@ public struct DocumentServe: Equatable, Sendable {
         case started
         /// The resource is in hand: from the server's cache, or its route's handler returned it.
         case resourceReady
-        /// Its length was read, to answer a byte range.
+        /// Its length was read, to answer a byte range. A transformed resource (an HTML document with styles put in)
+        /// has no length to read, so this comes at once and its whole read is the steps after.
         case lengthRead
-        /// Its bytes were read.
+        /// The publication's file holding it is open for the read (`ResourceReadStep.fileOpened`).
+        case fileOpened
+        /// Its bytes are all read from the publication's file, before any transform of them
+        /// (`ResourceReadStep.bodyRead`).
+        case bodyRead
+        /// Its bytes were read, transformed if it is.
         case readDone
         /// The response was handed to WebKit, the document or an error.
         case responseSent
@@ -45,6 +51,8 @@ public struct DocumentServe: Equatable, Sendable {
             case .started: "started"
             case .resourceReady: "resource ready"
             case .lengthRead: "length read"
+            case .fileOpened: "file opened"
+            case .bodyRead: "body read"
             case .readDone: "read done"
             case .responseSent: "response sent"
             }
@@ -57,11 +65,21 @@ public struct DocumentServe: Equatable, Sendable {
     public var cacheHit: Bool?
     /// WebKit stopped the request (`webView(_:stop:)`).
     public var stopped: Bool
+    /// When each step finished, in milliseconds from the request reaching the server: a step's time less the one
+    /// before it is how long that step took. `started` is zero. A step a request never finished has none.
+    public var msSinceStart: [Stage: Int]
 
-    public init(stage: Stage = .started, cacheHit: Bool? = nil, stopped: Bool = false) {
+    public init(stage: Stage = .started, cacheHit: Bool? = nil, stopped: Bool = false, msSinceStart: [Stage: Int] = [:]) {
         self.stage = stage
         self.cacheHit = cacheHit
         self.stopped = stopped
+        self.msSinceStart = msSinceStart
+    }
+
+    /// Two serves are the same when they stand at the same step, from the same place, stopped or not: their steps'
+    /// times are not compared.
+    public static func == (lhs: DocumentServe, rhs: DocumentServe) -> Bool {
+        lhs.stage == rhs.stage && lhs.cacheHit == rhs.cacheHit && lhs.stopped == rhs.stopped
     }
 }
 
@@ -81,6 +99,8 @@ struct DocumentRequests {
         var serial: Int?
         /// How far the server got with that request.
         var serve: DocumentServe?
+        /// When that request reached the server, in the system's uptime.
+        var startUptime: TimeInterval = 0
     }
 
     private var expected: [ObjectIdentifier: Expected] = [:]
@@ -96,13 +116,15 @@ struct DocumentRequests {
         expected[webView] = Expected(url: Self.key(url))
     }
 
-    /// A request for `url` from `webView` reached the server. Its serial, for `finished`.
-    mutating func started(_ url: URL, in webView: ObjectIdentifier) -> Int {
+    /// A request for `url` from `webView` reached the server, at `uptime` (the system's, in seconds). Its serial, for
+    /// `finished`.
+    mutating func started(_ url: URL, in webView: ObjectIdentifier, at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Int {
         lastSerial += 1
         if var document = expected[webView], document.url == Self.key(url) {
             document.request = Request(reached: true, finished: false)
             document.serial = lastSerial
-            document.serve = DocumentServe()
+            document.serve = DocumentServe(msSinceStart: [.started: 0])
+            document.startUptime = uptime
             expected[webView] = document
         }
         return lastSerial
@@ -121,11 +143,16 @@ struct DocumentRequests {
 
     /// The server finished `stage` of request `serial`. A step never goes back: a late note of an earlier one keeps
     /// the later. Once WebKit stopped the request its stage stays the one it stood at then, whatever the server's
-    /// stopped work finishes after. Any request but a document's current one is not followed.
-    mutating func reached(_ stage: DocumentServe.Stage, of serial: Int) {
+    /// stopped work finishes after. Any request but a document's current one is not followed. Each step keeps the
+    /// time it was first reached, in milliseconds since the request reached the server.
+    mutating func reached(_ stage: DocumentServe.Stage, of serial: Int, at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard let start = expected.first(where: { $0.value.serial == serial })?.value.startUptime else { return }
         update(serial) { serve in
             guard !serve.stopped else { return }
             serve.stage = max(serve.stage, stage)
+            if serve.msSinceStart[stage] == nil {
+                serve.msSinceStart[stage] = Int(((uptime - start) * 1000).rounded())
+            }
         }
     }
 

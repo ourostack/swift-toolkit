@@ -44,6 +44,7 @@ public actor FileResource: Resource, Loggable {
 
     public func stream(range: Range<UInt64>?, consume: @escaping (Data) -> Void) async -> ReadResult<Void> {
         await handle().flatMap { handle in
+            ResourceReadSteps.tell(.fileOpened)
             do {
                 if var range = range {
                     range = range.clampedToInt()
@@ -57,6 +58,7 @@ public actor FileResource: Resource, Loggable {
                         consume(data)
                     }
                 }
+                ResourceReadSteps.tell(.bodyRead)
             } catch {
                 return .failure(.wrap(error) ?? .access(.fileSystem(.io(error))))
             }

@@ -132,7 +132,10 @@ private actor MinizipResource: Resource, Loggable {
         return await zipFile().flatMap { zipFile in
             do {
                 try zipFile.openEntry(at: entryPath, offset: range.lowerBound)
-                try consume(zipFile.readFromCurrentOffset(length: UInt64(range.count)))
+                ResourceReadSteps.tell(.fileOpened)
+                let data = try zipFile.readFromCurrentOffset(length: UInt64(range.count))
+                ResourceReadSteps.tell(.bodyRead)
+                consume(data)
                 return .success(())
             } catch {
                 return .failure(.wrap(error) ?? .decoding(error))

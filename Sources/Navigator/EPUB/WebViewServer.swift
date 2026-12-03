@@ -161,9 +161,26 @@ import WebKit
     }
 
     /// Request `serial` finished `stage`: recorded as it happens, for a document's request (`DocumentServe`).
-    private func note(_ stage: DocumentServe.Stage, of serial: Int?) {
+    /// `uptime` is when it finished, in the system's uptime: now unless it was told from off the main actor.
+    private func note(_ stage: DocumentServe.Stage, of serial: Int?, at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard let serial else { return }
-        documentRequests.reached(stage, of: serial)
+        documentRequests.reached(stage, of: serial, at: uptime)
+    }
+
+    /// Notes the steps a resource tells of its own read (`ResourceReadSteps`), the book's file opened and its bytes
+    /// read, for request `serial`, each at the time it was told.
+    private func readSteps(of serial: Int?) -> (@Sendable (ResourceReadStep) -> Void)? {
+        guard let serial else { return nil }
+        return { [weak self] step in
+            let uptime = ProcessInfo.processInfo.systemUptime
+            let stage: DocumentServe.Stage = switch step {
+            case .fileOpened: .fileOpened
+            case .bodyRead: .bodyRead
+            }
+            Task { @MainActor in
+                self?.note(stage, of: serial, at: uptime)
+            }
+        }
     }
 
     // MARK: - WKURLSchemeHandler
@@ -320,7 +337,9 @@ import WebKit
             let totalLength,
             let range = urlSchemeTask.request.byteRange(in: totalLength)
         {
-            let result = await resource.read(range: range)
+            let result = await ResourceReadSteps.$told.withValue(readSteps(of: serial)) {
+                await resource.read(range: range)
+            }
             note(.readDone, of: serial)
             switch result {
             case let .success(data):
@@ -333,7 +352,9 @@ import WebKit
         }
 
         // Full read fallback.
-        let result = await resource.read()
+        let result = await ResourceReadSteps.$told.withValue(readSteps(of: serial)) {
+            await resource.read()
+        }
         note(.readDone, of: serial)
         switch result {
         case let .success(data):

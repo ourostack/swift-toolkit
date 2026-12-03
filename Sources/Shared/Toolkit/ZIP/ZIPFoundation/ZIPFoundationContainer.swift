@@ -108,6 +108,7 @@ private actor ZIPFoundationResource: Resource, Loggable {
         if range != nil {}
 
         return await archive().asyncFlatMap { archive in
+            ResourceReadSteps.tell(.fileOpened)
             do {
                 if let range = range {
                     try await archive.extractRange(range, of: entry) { data in
@@ -118,6 +119,7 @@ private actor ZIPFoundationResource: Resource, Loggable {
                         consume(data)
                     }
                 }
+                ResourceReadSteps.tell(.bodyRead)
                 return .success(())
             } catch {
                 return .failure(.wrap(error) ?? .decoding(error))
