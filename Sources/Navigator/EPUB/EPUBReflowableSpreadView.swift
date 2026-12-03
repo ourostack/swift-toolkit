@@ -330,26 +330,38 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
                     held += 1
                     endHoldCount = held
                     log(.info, "end hold: the page stayed at \(Int(x)) of \(Int(w)) pt, short of the end; put at \(Int(end)) (\(held))")
-                    putAtTheEnd(end)
-                    await logPageWidths("after it was put at the end (\(held))")
+                    // Once: the hold's next polls see whether it took.
+                    let outcome = await putAtTheEnd(end, tries: 1)
+                    guard !Task.isCancelled else { return }
+                    log(.info, "end hold: after it was put at the end (\(held)): \(outcome.description)")
                 case let .stop(reason):
                     return endHold(stop: reason)
                 case let .putAtTheEndAndStop(end, reason):
                     held += 1
                     endHoldCount = held
                     log(.info, "end hold: the limit ran out with the page at \(Int(x)) of \(Int(w)) pt, short of the end; put at \(Int(end)) (\(held))")
-                    putAtTheEnd(end)
+                    // No poll follows this put: it puts again until the page's script and the scroll view agree
+                    // (gatefold run 47171417565, where the scroll view went back to the script's old end once the
+                    // hold had stopped).
+                    let outcome = await putAtTheEnd(end, tries: EndPut.limitTries)
+                    guard !Task.isCancelled else { return }
+                    if outcome.followed {
+                        log(.info, "end hold: the page followed the put at the end, \(outcome.tries) of \(EndPut.limitTries) puts: \(outcome.description)")
+                    } else {
+                        log(.info, "end hold: the page didn't follow the put at the end after \(outcome.tries) puts: \(outcome.description)")
+                    }
                     return endHold(stop: reason)
                 }
             }
         }
     }
 
-    private func putAtTheEnd(_ end: CGFloat) {
+    /// Puts the page at the end, in its script and in the scroll view (`EndPut`).
+    private func putAtTheEnd(_ end: CGFloat, tries: Int) async -> EndPut.Outcome {
         let name = "the end hold's put at \(Int(end))"
         nativeScroll.moveStarted(name)
-        scrollView.setContentOffset(CGPoint(x: end, y: scrollView.contentOffset.y), animated: false)
-        nativeScroll.moveEnded(name, at: Date())
+        defer { nativeScroll.moveEnded(name, at: Date()) }
+        return await EndPut(webView: webView, rtl: viewModel.readingProgression == .rtl, tries: tries).put(at: end)
     }
 
     /// The page's width and offset as its script sees them, beside the scroll view's: whether a scroll to the end
