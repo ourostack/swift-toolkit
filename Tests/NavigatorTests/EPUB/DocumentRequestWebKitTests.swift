@@ -189,12 +189,23 @@ final class DocumentRequestWebKitTests: XCTestCase {
     /// never gave its bytes, or bytes read and a transform of them that never ends.
     private actor StandingResource: Resource {
         let steps: [ResourceReadStep]
-        init(_ steps: [ResourceReadStep]) { self.steps = steps }
+        init(_ steps: [ResourceReadStep]) {
+            self.steps = steps
+        }
+
         nonisolated let sourceURL: AbsoluteURL? = nil
-        func estimatedLength() async -> ReadResult<UInt64?> { .success(nil) }
-        func properties() async -> ReadResult<ResourceProperties> { .success(ResourceProperties()) }
+        func estimatedLength() async -> ReadResult<UInt64?> {
+            .success(nil)
+        }
+
+        func properties() async -> ReadResult<ResourceProperties> {
+            .success(ResourceProperties())
+        }
+
         func stream(range: Range<UInt64>?, consume: @escaping (Data) -> Void) async -> ReadResult<Void> {
-            for step in steps { ResourceReadSteps.tell(step) }
+            for step in steps {
+                ResourceReadSteps.tell(step)
+            }
             try? await Task.sleep(nanoseconds: 30_000_000_000)
             return .failure(.decoding(DebugError("stood still")))
         }
@@ -234,7 +245,7 @@ final class DocumentRequestWebKitTests: XCTestCase {
         let serve = serveStanding(on: StandingResource([.fileOpened, .bodyRead]))
         XCTAssertEqual(serve?.stage, .bodyRead)
         XCTAssertNotNil(serve?.msSinceStart[.bodyRead], "the step is timed")
-        XCTAssertLessThanOrEqual(serve?.msSinceStart[.fileOpened] ?? 99_999, serve?.msSinceStart[.bodyRead] ?? 0)
+        XCTAssertLessThanOrEqual(serve?.msSinceStart[.fileOpened] ?? 99999, serve?.msSinceStart[.bodyRead] ?? 0)
     }
 
     /// Every step of a served document is timed, in order, from its request reaching the server (gatefold#94).

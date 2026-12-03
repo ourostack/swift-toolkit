@@ -201,14 +201,14 @@ import Testing
     @Test func eachStepKeepsItsTimeFromTheRequestReachingTheServer() {
         var requests = DocumentRequests()
         requests.expect(chapter, in: ObjectIdentifier(web))
-        let start: TimeInterval = 1_000
+        let start: TimeInterval = 1000
         let serial = requests.started(chapter, in: ObjectIdentifier(web), at: start)
         requests.reached(.resourceReady, of: serial, at: start + 0.005)
         requests.reached(.lengthRead, of: serial, at: start + 0.006)
         requests.reached(.fileOpened, of: serial, at: start + 0.04)
         requests.reached(.bodyRead, of: serial, at: start + 1.2)
         let serve = requests.serve(of: ObjectIdentifier(web))
-        #expect(serve?.msSinceStart == [.started: 0, .resourceReady: 5, .lengthRead: 6, .fileOpened: 40, .bodyRead: 1_200])
+        #expect(serve?.msSinceStart == [.started: 0, .resourceReady: 5, .lengthRead: 6, .fileOpened: 40, .bodyRead: 1200])
         // A step told late, after a later one, takes nothing back and keeps no time.
         requests.reached(.fileOpened, of: serial, at: start + 1.3)
         #expect(requests.serve(of: ObjectIdentifier(web))?.msSinceStart[.fileOpened] == 40)

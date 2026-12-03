@@ -99,6 +99,8 @@ struct DocumentRequests {
         var serial: Int?
         /// How far the server got with that request.
         var serve: DocumentServe?
+        /// When that request reached the server, in the system's uptime.
+        var startUptime: TimeInterval = 0
     }
 
     private var expected: [ObjectIdentifier: Expected] = [:]
@@ -121,7 +123,8 @@ struct DocumentRequests {
         if var document = expected[webView], document.url == Self.key(url) {
             document.request = Request(reached: true, finished: false)
             document.serial = lastSerial
-            document.serve = DocumentServe()
+            document.serve = DocumentServe(msSinceStart: [.started: 0])
+            document.startUptime = uptime
             expected[webView] = document
         }
         return lastSerial
@@ -140,11 +143,16 @@ struct DocumentRequests {
 
     /// The server finished `stage` of request `serial`. A step never goes back: a late note of an earlier one keeps
     /// the later. Once WebKit stopped the request its stage stays the one it stood at then, whatever the server's
-    /// stopped work finishes after. Any request but a document's current one is not followed.
+    /// stopped work finishes after. Any request but a document's current one is not followed. Each step keeps the
+    /// time it was first reached, in milliseconds since the request reached the server.
     mutating func reached(_ stage: DocumentServe.Stage, of serial: Int, at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard let start = expected.first(where: { $0.value.serial == serial })?.value.startUptime else { return }
         update(serial) { serve in
             guard !serve.stopped else { return }
             serve.stage = max(serve.stage, stage)
+            if serve.msSinceStart[stage] == nil {
+                serve.msSinceStart[stage] = Int(((uptime - start) * 1000).rounded())
+            }
         }
     }
 

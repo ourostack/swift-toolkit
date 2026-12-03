@@ -15,8 +15,13 @@ class ResourceReadStepsTests: XCTestCase {
     private final class Told: @unchecked Sendable {
         private let lock = NSLock()
         private var _steps: [ResourceReadStep] = []
-        var steps: [ResourceReadStep] { lock.withLock { _steps } }
-        func add(_ step: ResourceReadStep) { lock.withLock { _steps.append(step) } }
+        var steps: [ResourceReadStep] {
+            lock.withLock { _steps }
+        }
+
+        func add(_ step: ResourceReadStep) {
+            lock.withLock { _steps.append(step) }
+        }
     }
 
     private let path = "A folder/Sub.folder%/file-compressed.txt"

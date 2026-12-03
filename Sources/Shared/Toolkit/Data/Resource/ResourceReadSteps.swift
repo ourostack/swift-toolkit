@@ -22,5 +22,7 @@ public enum ResourceReadSteps {
     @TaskLocal public static var told: (@Sendable (ResourceReadStep) -> Void)?
 
     /// Tells the listener, if any, that `step` happened.
-    public static func tell(_ step: ResourceReadStep) {}
+    public static func tell(_ step: ResourceReadStep) {
+        told?(step)
+    }
 }
