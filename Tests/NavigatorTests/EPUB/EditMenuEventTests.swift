@@ -14,7 +14,8 @@ import WebKit
 /// WebKit's own event (`WKUIDelegate.webView(_:willPresentEditMenuWithAnimator:)`), heard by the spread view, its web
 /// view's UI delegate. An app then knows a selection got its menu without looking for one on screen (gatefold: a long
 /// press whose selection got no menu, which the app could only find by looking).
-@MainActor @Suite struct EditMenuEventTests {
+@MainActor struct EditMenuEventTests {
+    @available(iOS 16.4, *)
     final class Delegate: EPUBNavigatorDelegate {
         var menus = 0
 
@@ -25,6 +26,7 @@ import WebKit
         }
     }
 
+    @available(iOS 16.4, *)
     final class Animator: NSObject, UIEditMenuInteractionAnimating {
         func addAnimations(_ animations: @escaping () -> Void) {}
         func addCompletion(_ completion: @escaping () -> Void) {}
@@ -37,6 +39,7 @@ import WebKit
         )
     )
 
+    @available(iOS 16.4, *)
     @Test func theSpreadViewTellsWebKitItHearsTheEditMenu() {
         #expect(
             EPUBSpreadView.instancesRespond(to: #selector(WKUIDelegate.webView(_:willPresentEditMenuWithAnimator:))),
@@ -44,6 +47,7 @@ import WebKit
         )
     }
 
+    @available(iOS 16.4, *)
     @Test func webKitsEditMenuComingReachesTheNavigatorsDelegate() throws {
         let navigator = try EPUBNavigatorViewController(publication: publication, initialLocation: nil)
         let delegate = Delegate()
