@@ -352,6 +352,9 @@ final class PaginationView: UIView, Loggable {
         return true
     }
 
+    /// Snapshots taken to cover a slide (`slideToView`), for tests.
+    private(set) var slideSnapshotsTaken = 0
+
     private func slideToView(at index: Int, location: PageLocation, animated: Bool) async {
         let fromOffset = scrollView.contentOffset
         let targetOffset = CGPoint(x: xOffsetForIndex(index), y: fromOffset.y)
@@ -363,6 +366,7 @@ final class PaginationView: UIView, Loggable {
         //    `setCurrentIndex()`, but we want to keep it on the screen during
         //    the animation.
         // 2. A workaround for visual glitches, see https://github.com/readium/swift-toolkit/issues/737#issuecomment-4090386881
+        slideSnapshotsTaken += 1
         let snapshot = snapshotView(afterScreenUpdates: false)
         if let snapshot {
             snapshot.frame = bounds
