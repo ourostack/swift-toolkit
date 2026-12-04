@@ -44,6 +44,10 @@ protocol EPUBSpreadViewDelegate: AnyObject {
     /// Called when the spread's load moves on: its document answered, its script's load message, its own navigation
     /// failing, or the spread taken down.
     func spreadView(_ spreadView: EPUBSpreadView, loadDid event: EPUBNavigatorViewController.SpreadLoadEvent)
+
+    /// Called when WebKit's edit menu is about to show on the spread's page.
+    @available(iOS 16.4, *)
+    func spreadView(_ spreadView: EPUBSpreadView, willPresentEditMenu animator: any UIEditMenuInteractionAnimating)
 }
 
 class EPUBSpreadView: UIView, Loggable, PageView {
@@ -861,7 +865,13 @@ extension EPUBSpreadView: UIScrollViewDelegate {
     }
 }
 
-extension EPUBSpreadView: WKUIDelegate {}
+extension EPUBSpreadView: WKUIDelegate {
+    /// WebKit's edit menu is about to show on the page: its edit-menu interaction tells the web view's UI delegate.
+    @available(iOS 16.4, *)
+    func webView(_ webView: WKWebView, willPresentEditMenuWithAnimator animator: any UIEditMenuInteractionAnimating) {
+        delegate?.spreadView(self, willPresentEditMenu: animator)
+    }
+}
 
 extension EPUBSpreadView: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer) -> Bool {

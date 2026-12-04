@@ -24,11 +24,21 @@ import WebKit
     /// ended. While one is under way (`isNavigating`), `go(to:)` answers false at once and moves nothing, so an app can
     /// hold a jump it was refused and send it again here, without polling.
     func navigatorDidBecomeIdle(_ navigator: EPUBNavigatorViewController)
+
+    // MARK: - Edit Menu
+
+    /// WebKit's edit menu is about to show on a page, for a selection or a caret, with the animator WebKit gave
+    /// (`WKUIDelegate.webView(_:willPresentEditMenuWithAnimator:)`). An app knows from this that a selection got its
+    /// menu, without looking for the menu on screen.
+    @available(iOS 16.4, *)
+    func navigator(_ navigator: EPUBNavigatorViewController, willPresentEditMenu animator: any UIEditMenuInteractionAnimating)
 }
 
 public extension EPUBNavigatorDelegate {
     func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts userContentController: WKUserContentController) {}
     func navigatorDidBecomeIdle(_ navigator: EPUBNavigatorViewController) {}
+    @available(iOS 16.4, *)
+    func navigator(_ navigator: EPUBNavigatorViewController, willPresentEditMenu animator: any UIEditMenuInteractionAnimating) {}
 }
 
 public typealias EPUBContentInsets = (top: CGFloat, bottom: CGFloat)
@@ -1369,6 +1379,11 @@ extension EPUBNavigatorViewController: EPUBSpreadViewDelegate {
 
     func spreadViewDidTerminate() {
         reloadSpreads()
+    }
+
+    @available(iOS 16.4, *)
+    func spreadView(_ spreadView: EPUBSpreadView, willPresentEditMenu animator: any UIEditMenuInteractionAnimating) {
+        delegate?.navigator(self, willPresentEditMenu: animator)
     }
 
     func spreadView(_ spreadView: EPUBSpreadView, loadDid event: SpreadLoadEvent) {
