@@ -17,10 +17,18 @@ import WebKit
     // MARK: - WebView Customization
 
     func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts userContentController: WKUserContentController)
+
+    // MARK: - Navigation State
+
+    /// The navigator is idle again, ready to take a jump or a turn: its go, its turn or its load of the spreads has
+    /// ended. While one is under way (`isNavigating`), `go(to:)` answers false at once and moves nothing, so an app can
+    /// hold a jump it was refused and send it again here, without polling.
+    func navigatorDidBecomeIdle(_ navigator: EPUBNavigatorViewController)
 }
 
 public extension EPUBNavigatorDelegate {
     func navigator(_ navigator: EPUBNavigatorViewController, setupUserScripts userContentController: WKUserContentController) {}
+    func navigatorDidBecomeIdle(_ navigator: EPUBNavigatorViewController) {}
 }
 
 public typealias EPUBContentInsets = (top: CGFloat, bottom: CGFloat)
@@ -148,7 +156,7 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     public typealias Viewport = NavigatorViewport
 
     /// Navigation state.
-    private enum State: Equatable {
+    enum State: Equatable {
         /// Initializing the navigator.
         case initializing
         /// Loading the spreads at the `pendingLocator`, for example after
@@ -171,6 +179,11 @@ open class EPUBNavigatorViewController: InputObservableViewController,
             default:
                 return nil
             }
+        }
+
+        /// Whether this state is the navigator becoming idle, ready for a jump or a turn, after `old`.
+        func becameIdle(from old: State) -> Bool {
+            self == .idle && old != .idle
         }
 
         mutating func transition(_ event: Event) -> Bool {
@@ -219,7 +232,7 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     }
 
     /// Navigation event.
-    private enum Event: Equatable {
+    enum Event: Equatable {
         /// Load the spreads at the given locator, for example after changing
         /// the user settings, rotating the screen or loading the publication.
         case load(Locator?)
@@ -235,11 +248,18 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         case moved
     }
 
+    /// Whether a go, a turn or a load of the spreads is under way. While it is, `go(to:)` and the turns answer false at
+    /// once and move nothing; the delegate hears when it ends (`navigatorDidBecomeIdle`).
+    public var isNavigating: Bool { state != .idle }
+
     /// Current navigation state.
     private var state: State = .initializing {
         didSet {
             if config.debugState {
                 log(.debug, "* \(state)")
+            }
+            if state.becameIdle(from: oldValue) {
+                delegate?.navigatorDidBecomeIdle(self)
             }
 
             // Disable user interaction while transitioning, to avoid UX issues.
