@@ -250,7 +250,9 @@ open class EPUBNavigatorViewController: InputObservableViewController,
 
     /// Whether a go, a turn or a load of the spreads is under way. While it is, `go(to:)` and the turns answer false at
     /// once and move nothing; the delegate hears when it ends (`navigatorDidBecomeIdle`).
-    public var isNavigating: Bool { state != .idle }
+    public var isNavigating: Bool {
+        state != .idle
+    }
 
     /// Current navigation state.
     private var state: State = .initializing {

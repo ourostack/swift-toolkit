@@ -5,14 +5,14 @@
 //
 
 import Foundation
-import ReadiumShared
 @testable import ReadiumNavigator
+import ReadiumShared
 import Testing
 
 /// The navigator refuses a jump while a go, a turn or a load is under way, and says when it is idle again, so an app
 /// can send a refused jump once more without polling (gatefold: a reader's jump refused while another go was out did
 /// nothing at all).
-@Suite struct NavigationStateTests {
+struct NavigationStateTests {
     typealias State = EPUBNavigatorViewController.State
     let here = Locator(href: AnyURL(string: "chapter1.html")!, mediaType: .html)
     let there = Locator(href: AnyURL(string: "chapter2.html")!, mediaType: .html)
