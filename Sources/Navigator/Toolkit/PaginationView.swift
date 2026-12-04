@@ -109,6 +109,10 @@ final class PaginationView: UIView, Loggable {
         blocksTouches ? nil : super.hitTest(point, with: event)
     }
 
+    /// Whether a slide to the next or previous resource is covered by a snapshot and the wait that hides WebKit's
+    /// scrolling glitches. Off only for a navigator that is never shown, such as one that lays out pages to count them.
+    var coversSlides = true
+
     /// Allows the scroll view to scroll.
     var isScrollEnabled: Bool {
         didSet { scrollView.isScrollEnabled = isScrollEnabled }
