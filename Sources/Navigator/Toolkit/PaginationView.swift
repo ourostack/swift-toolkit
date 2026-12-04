@@ -366,13 +366,20 @@ final class PaginationView: UIView, Loggable {
         //    `setCurrentIndex()`, but we want to keep it on the screen during
         //    the animation.
         // 2. A workaround for visual glitches, see https://github.com/readium/swift-toolkit/issues/737#issuecomment-4090386881
-        slideSnapshotsTaken += 1
-        let snapshot = snapshotView(afterScreenUpdates: false)
-        if let snapshot {
-            snapshot.frame = bounds
-            addSubview(snapshot)
-        } else {
-            log(.warning, "Could not take a snapshot before sliding to view at index \(index); page transition may flash")
+        //
+        // A view that shows nothing in its window (a navigator laid out off screen) has nothing to cover, and the
+        // snapshot waits on the render server on the main thread, 393 to 1252 ms on CI's simulator.
+        let covered = showsInWindow
+        var snapshot: UIView?
+        if covered {
+            slideSnapshotsTaken += 1
+            snapshot = snapshotView(afterScreenUpdates: false)
+            if let snapshot {
+                snapshot.frame = bounds
+                addSubview(snapshot)
+            } else {
+                log(.warning, "Could not take a snapshot before sliding to view at index \(index); page transition may flash")
+            }
         }
 
         isAnimatingContentOffset = true
@@ -400,9 +407,17 @@ final class PaginationView: UIView, Loggable {
         // There are visual glitches when scrolling web views into view.
         // To prevent these, we wait a few ms before removing the snapshot.
         // See https://github.com/readium/swift-toolkit/issues/737#issuecomment-4090386881
-        if !animated {
+        if !animated, covered {
             try? await Task.sleep(seconds: 0.1)
         }
+    }
+
+    /// Whether any of this view shows in its window.
+    var showsInWindow: Bool {
+        guard let window, !isHidden, alpha > 0 else {
+            return false
+        }
+        return convert(bounds, to: window).intersects(window.bounds)
     }
 
     private func fadeToView(at index: Int, location: PageLocation, animated: Bool) async {
