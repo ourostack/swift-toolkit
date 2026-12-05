@@ -114,6 +114,12 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         /// Logs the state changes when true.
         public var debugState: Bool
 
+        /// Whether this navigator is never shown, as one that only lays out pages to count them. Its slides from one
+        /// resource to the next then skip the snapshot that covers them, which waits on the render server on the main
+        /// thread, and the wait after it. A navigator shown later, such as one loaded beside the screen to be swapped
+        /// in, keeps them.
+        public var isNeverShown: Bool
+
         public init(
             preferences: EPUBPreferences = .empty,
             defaults: EPUBDefaults = EPUBDefaults(),
@@ -128,7 +134,8 @@ open class EPUBNavigatorViewController: InputObservableViewController,
             decorationTemplates: [Decoration.Style.Id: HTMLDecorationTemplate] = HTMLDecorationTemplate.defaultTemplates(),
             fontFamilyDeclarations: [AnyHTMLFontFamilyDeclaration] = [],
             readiumCSSRSProperties: CSSRSProperties = CSSRSProperties(),
-            debugState: Bool = false
+            debugState: Bool = false,
+            isNeverShown: Bool = false
         ) {
             self.preferences = preferences
             self.defaults = defaults
@@ -141,6 +148,7 @@ open class EPUBNavigatorViewController: InputObservableViewController,
             self.fontFamilyDeclarations = fontFamilyDeclarations
             self.readiumCSSRSProperties = readiumCSSRSProperties
             self.debugState = debugState
+            self.isNeverShown = isNeverShown
         }
 
         func contentInset(for sizeClass: UIUserInterfaceSizeClass) -> EPUBContentInsets {
@@ -597,6 +605,7 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         )
         view.delegate = self
         view.backgroundColor = .clear
+        view.coversSlides = !config.isNeverShown
         return view
     }
 

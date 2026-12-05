@@ -371,9 +371,9 @@ final class PaginationView: UIView, Loggable {
         //    the animation.
         // 2. A workaround for visual glitches, see https://github.com/readium/swift-toolkit/issues/737#issuecomment-4090386881
         //
-        // A view that shows nothing in its window (a navigator laid out off screen) has nothing to cover, and the
-        // snapshot waits on the render server on the main thread, 393 to 1252 ms on CI's simulator.
-        let covered = showsInWindow
+        // A navigator never shown (one laying out pages to count them) has nothing to cover, and the snapshot waits on
+        // the render server on the main thread, 393 to 1252 ms on Gatefold's CI.
+        let covered = coversSlides
         var snapshot: UIView?
         if covered {
             slideSnapshotsTaken += 1
@@ -414,14 +414,6 @@ final class PaginationView: UIView, Loggable {
         if !animated, covered {
             try? await Task.sleep(seconds: 0.1)
         }
-    }
-
-    /// Whether any of this view shows in its window.
-    var showsInWindow: Bool {
-        guard let window, !isHidden, alpha > 0 else {
-            return false
-        }
-        return convert(bounds, to: window).intersects(window.bounds)
     }
 
     private func fadeToView(at index: Int, location: PageLocation, animated: Bool) async {
