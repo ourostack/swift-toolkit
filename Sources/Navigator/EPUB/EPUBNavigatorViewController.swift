@@ -678,6 +678,20 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         on(.loaded)
     }
 
+    /// Makes a web view ahead of any navigator and keeps it (`WarmWebView`): its page process starts now, and the first
+    /// spread of the next navigator loads in it instead of starting its own. Call it while the app is quiet, before a
+    /// book opens. Called again, it returns the same web view until a spread takes it. An app may put it in a window
+    /// for a moment, so WebKit starts its window-side services too; the spread that takes it moves it into its own view.
+    /// It is let go on a memory warning and when the app goes to the background.
+    public static func prewarmWebView() -> UIView {
+        WarmWebView.make()
+    }
+
+    /// Whether a web view made ahead (`prewarmWebView()`) is kept: not yet taken by a spread, nor let go.
+    public static var hasWarmWebView: Bool {
+        WarmWebView.kept != nil
+    }
+
     /// For tests: called with each reflowable spread's navigator, its first resource `href` and the place it is about to
     /// go to after its load (`start`, `end`, or `<href> @<progression>`), once it has taken its load message and laid out
     /// again, just before that move. An app logs it to tell which move put its page where it is. Nil outside tests.
