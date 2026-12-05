@@ -25,6 +25,7 @@ enum WarmWebView {
     /// The web view kept, made now if none is.
     static func make() -> WebView {
         if let kept { return kept }
+        letsGoWhenTheAppNeedsIt()
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(WebViewSchemeSlot(), forURLScheme: scheme)
         config.mediaTypesRequiringUserActionForPlayback = .all
@@ -36,13 +37,37 @@ enum WarmWebView {
         return webView
     }
 
-    /// The web view kept, for a spread of the navigator whose model is `viewModel`; it goes to this caller only.
+    /// The web view kept, for a spread of the navigator whose model is `viewModel`; it goes to this caller only. Its
+    /// requests then go to that navigator's server, and its menu to that navigator's editing actions.
     static func take(for viewModel: EPUBNavigatorViewModel) -> WebView? {
-        nil
+        guard let webView = kept, viewModel.server.scheme == scheme,
+              let slot = webView.configuration.urlSchemeHandler(forURLScheme: scheme) as? WebViewSchemeSlot
+        else {
+            return nil
+        }
+        kept = nil
+        slot.server = viewModel.server
+        webView.editingActions = viewModel.editingActions
+        return webView
     }
 
     /// Lets go of the web view kept.
-    static func release() {}
+    static func release() {
+        kept = nil
+    }
+
+    private static var observers: [NSObjectProtocol] = []
+
+    /// Once: a memory warning, or the app going to the background, lets go of the web view kept, and its page process
+    /// with it.
+    private static func letsGoWhenTheAppNeedsIt() {
+        guard observers.isEmpty else { return }
+        observers = [UIApplication.didReceiveMemoryWarningNotification, UIApplication.didEnterBackgroundNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                MainActor.assumeIsolated { release() }
+            }
+        }
+    }
 }
 
 /// The scheme handler of a web view made before its navigator (`WarmWebView`): it hands each request to the server of
