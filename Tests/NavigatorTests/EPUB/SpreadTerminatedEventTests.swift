@@ -50,6 +50,22 @@ import WebKit
         _ = made.0
     }
 
+    @Test func aNavigatorReloadsItsSpreadsWhenAProcessEnds() throws {
+        let made = try spreadView { _ in }
+        made.1.webViewWebContentProcessDidTerminate(made.1.webView)
+        #expect(made.0.processEndReloads == 1, "the navigator asked for \(made.0.processEndReloads) reloads")
+    }
+
+    /// An app that builds its page again on `.terminated` tells the navigator not to reload too: the page is loaded once.
+    @Test func aNavigatorToldNotToReloadLeavesItToTheApp() throws {
+        var events: [EPUBNavigatorViewController.SpreadLoadEvent] = []
+        let made = try spreadView { events.append($0) }
+        made.0.reloadsSpreadsOnProcessEnd = false
+        made.1.webViewWebContentProcessDidTerminate(made.1.webView)
+        #expect(events.first == .terminated, "the spread's process ending told \(events)")
+        #expect(made.0.processEndReloads == 0, "the navigator asked for \(made.0.processEndReloads) reloads, though the app builds its page again")
+    }
+
     @Test func aClearedSpreadWhoseProcessEndsSaysNothing() throws {
         var events: [EPUBNavigatorViewController.SpreadLoadEvent] = []
         let made = try spreadView { events.append($0) }

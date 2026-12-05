@@ -1080,6 +1080,13 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     /// answered is told by no event at all (gatefold#858).
     public var spreadLoadChanged: ((SpreadLoad, SpreadLoadEvent) -> Void)?
 
+    /// Whether the navigator loads its spreads again when WebKit ends a spread's web content process (`.terminated`).
+    /// An app that builds its page again itself on that event turns it off, so the page is loaded once, not twice.
+    public var reloadsSpreadsOnProcessEnd = true
+
+    /// The spread reloads asked for by a web content process ending, for tests.
+    private(set) var processEndReloads = 0
+
     // MARK: - EPUB-specific extensions
 
     /// Evaluates the given JavaScript on the currently visible HTML resource.
@@ -1387,6 +1394,7 @@ extension EPUBNavigatorViewController: EPUBSpreadViewDelegate {
     }
 
     func spreadViewDidTerminate() {
+        processEndReloads += 1
         reloadSpreads()
     }
 
