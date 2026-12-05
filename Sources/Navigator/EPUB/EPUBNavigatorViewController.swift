@@ -1064,6 +1064,12 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         case failed
         /// The spread was taken down: its load will never move on.
         case cleared
+        /// The spread was shown: its spinner has stopped and its page is no longer transparent (it may still be fading
+        /// in). Told once its page shows, so an app reading the spread's views then sees it shown.
+        case shown
+        /// The spread's spinner gave up on a spread that never began loading (`LoadingIndicatorTimeout`): the page is
+        /// left transparent, with no spinner over it.
+        case spinnerStopped
     }
 
     /// Called on the main thread with each spread whose load moves on, and how, so an app can wait on a load by its

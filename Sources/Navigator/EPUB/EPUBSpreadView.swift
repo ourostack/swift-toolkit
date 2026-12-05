@@ -69,6 +69,11 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         guard let self else {
             return
         }
+        spinnerGaveUp()
+    }
+
+    /// The spinner of a spread that never began loading stops (`activityIndicatorTimeout`).
+    func spinnerGaveUp() {
         trace("stopping activity indicator because spread \(spread.first.link.href) did not load")
         activityIndicatorView?.stopAnimating()
     }
