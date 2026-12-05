@@ -76,6 +76,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     func spinnerGaveUp() {
         trace("stopping activity indicator because spread \(spread.first.link.href) did not load")
         activityIndicatorView?.stopAnimating()
+        loadDid(.spinnerStopped)
     }
 
     /// Whether the loading spinner turns (`EPUBNavigatorViewController.animatesLoadingIndicator`). Off, it is paused
@@ -608,6 +609,8 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         UIView.animate(withDuration: animatedLoad ? 0.3 : 0, animations: {
             self.scrollView.alpha = 1
         })
+        // Told after the alpha is set: the animation's model value is already 1, so an app reading it sees the page.
+        loadDid(.shown)
     }
 
     /// Called by the JavaScript layer when the user selection changed.
