@@ -1070,12 +1070,22 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         /// The spread's spinner gave up on a spread that never began loading (`LoadingIndicatorTimeout`): the page is
         /// left transparent, with no spinner over it.
         case spinnerStopped
+        /// WebKit ended the spread's web content process (memory pressure on a device, or a crash): its page answers no
+        /// script until the navigator has loaded its spreads again, which it does next. Told before that reload.
+        case terminated
     }
 
     /// Called on the main thread with each spread whose load moves on, and how, so an app can wait on a load by its
     /// events rather than looking at `spreadLoads` again and again: a load that stands still after its document was
     /// answered is told by no event at all (gatefold#858).
     public var spreadLoadChanged: ((SpreadLoad, SpreadLoadEvent) -> Void)?
+
+    /// Whether the navigator loads its spreads again when WebKit ends a spread's web content process (`.terminated`).
+    /// An app that builds its page again itself on that event turns it off, so the page is loaded once, not twice.
+    public var reloadsSpreadsOnProcessEnd = true
+
+    /// The spread reloads asked for by a web content process ending, for tests.
+    private(set) var processEndReloads = 0
 
     // MARK: - EPUB-specific extensions
 
@@ -1384,6 +1394,9 @@ extension EPUBNavigatorViewController: EPUBSpreadViewDelegate {
     }
 
     func spreadViewDidTerminate() {
+        // An app that builds its page again on `.terminated` loads it itself (`reloadsSpreadsOnProcessEnd`).
+        guard reloadsSpreadsOnProcessEnd else { return }
+        processEndReloads += 1
         reloadSpreads()
     }
 
