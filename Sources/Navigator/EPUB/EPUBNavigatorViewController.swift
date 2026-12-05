@@ -1070,6 +1070,9 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         /// The spread's spinner gave up on a spread that never began loading (`LoadingIndicatorTimeout`): the page is
         /// left transparent, with no spinner over it.
         case spinnerStopped
+        /// WebKit ended the spread's web content process (memory pressure on a device, or a crash): its page answers no
+        /// script until the navigator has loaded its spreads again, which it does next. Told before that reload.
+        case terminated
     }
 
     /// Called on the main thread with each spread whose load moves on, and how, so an app can wait on a load by its
