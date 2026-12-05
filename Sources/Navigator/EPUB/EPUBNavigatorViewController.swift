@@ -1394,6 +1394,8 @@ extension EPUBNavigatorViewController: EPUBSpreadViewDelegate {
     }
 
     func spreadViewDidTerminate() {
+        // An app that builds its page again on `.terminated` loads it itself (`reloadsSpreadsOnProcessEnd`).
+        guard reloadsSpreadsOnProcessEnd else { return }
         processEndReloads += 1
         reloadSpreads()
     }
