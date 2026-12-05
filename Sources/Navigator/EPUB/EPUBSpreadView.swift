@@ -853,7 +853,10 @@ extension EPUBSpreadView: WKNavigationDelegate {
         decisionHandler(policy)
     }
 
+    /// WebKit ended the page's web content process: the spread says so (`SpreadLoadEvent.terminated`), then the
+    /// navigator loads its spreads again.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        loadDid(.terminated)
         delegate?.spreadViewDidTerminate()
     }
 }
