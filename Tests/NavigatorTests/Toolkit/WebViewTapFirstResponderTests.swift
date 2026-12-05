@@ -15,7 +15,7 @@ import WebKit
 /// asks for it on every tap, and the take sets the keyboard up for the page on the main thread: in Gatefold's CI it
 /// held main 1.0 to 1.6 s after a tap that only brought up the controls, in each of four runs. A page holds nothing a
 /// key needs until its words are selected, which a long press does, and it may still take first responder then.
-@MainActor struct WebViewTapFirstResponderTests {
+@MainActor @Suite(.serialized) struct WebViewTapFirstResponderTests {
     /// A one-finger tap the test says has just been recognized (or not), as WebKit's is while its action runs.
     final class Tap: UITapGestureRecognizer {
         var recognized = false
@@ -46,6 +46,9 @@ import WebKit
         return (window, view, content ?? view)
     }
 
+    /// Whether the page holds first responder: WebKit gives it to the web view's content view.
+    private func holds(_ view: WebView, _ content: UIView) -> Bool { view.isFirstResponder || content.isFirstResponder }
+
     @Test func aTapDoesntMakeThePageFirstResponder() {
         let (window, view, content) = webView()
         defer { window.isHidden = true }
@@ -53,7 +56,7 @@ import WebKit
         content.addGestureRecognizer(tap)
         tap.recognized = true
         #expect(!view.becomeFirstResponder(), "a tap made the page first responder")
-        #expect(!view.isFirstResponder)
+        #expect(!holds(view, content))
     }
 
     @Test func withNoTapThePageMayBecomeFirstResponder() {
@@ -61,7 +64,7 @@ import WebKit
         defer { window.isHidden = true }
         content.addGestureRecognizer(Tap())
         #expect(view.becomeFirstResponder())
-        #expect(view.isFirstResponder)
+        #expect(holds(view, content))
     }
 
     @Test func aLongPressMayMakeThePageFirstResponder() {
@@ -69,7 +72,7 @@ import WebKit
         defer { window.isHidden = true }
         content.addGestureRecognizer(Press())
         #expect(view.becomeFirstResponder())
-        #expect(view.isFirstResponder)
+        #expect(holds(view, content))
     }
 
     @Test func aTwoFingerTapIsNotThePagesTap() {
