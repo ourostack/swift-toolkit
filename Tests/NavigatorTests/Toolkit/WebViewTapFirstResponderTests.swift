@@ -47,7 +47,9 @@ import WebKit
     }
 
     /// Whether the page holds first responder: WebKit gives it to the web view's content view.
-    private func holds(_ view: WebView, _ content: UIView) -> Bool { view.isFirstResponder || content.isFirstResponder }
+    private func holds(_ view: WebView, _ content: UIView) -> Bool {
+        view.isFirstResponder || content.isFirstResponder
+    }
 
     @Test func aTapDoesntMakeThePageFirstResponder() {
         let (window, view, content) = webView()

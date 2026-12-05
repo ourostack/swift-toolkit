@@ -33,6 +33,27 @@ final class WebView: WKWebView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// A tap on the page doesn't make the web view first responder. WebKit's tap (`-[WKContentView
+    /// _singleTapRecognized:]`) asks for it on every tap, and the take sets the keyboard up for the page on the main
+    /// thread: in Gatefold's CI it held main 1.0 to 1.6 s after a tap that only brought up the controls. The page holds
+    /// nothing a key needs until its words are selected, and a long press, which selects them, may still take it.
+    override func becomeFirstResponder() -> Bool {
+        guard !isTapped else { return false }
+        return super.becomeFirstResponder()
+    }
+
+    /// Whether a one-finger tap on the page has just been recognized: one of the content view's one-tap, one-finger
+    /// recognizers has ended, as WebKit's has while its action runs.
+    private var isTapped: Bool {
+        guard let content = scrollView.subviews.first(where: { NSStringFromClass(type(of: $0)).hasSuffix("WKContentView") }) else {
+            return false
+        }
+        return (content.gestureRecognizers ?? []).contains { recognizer in
+            guard let tap = recognizer as? UITapGestureRecognizer else { return false }
+            return tap.numberOfTapsRequired == 1 && tap.numberOfTouchesRequired == 1 && tap.state == .ended
+        }
+    }
+
     func clearSelection() {
         evaluateJavaScript("window.getSelection().removeAllRanges()")
     }
