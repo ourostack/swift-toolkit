@@ -10,13 +10,15 @@ import WebKit
 /// A custom web view which:
 ///  - Forwards copy: menu action to an EditingActionsController.
 final class WebView: WKWebView {
-    private let editingActions: EditingActionsController
+    /// The navigator's editing actions; none for a web view made before its navigator (`WarmWebView`), until a
+    /// spread takes it.
+    var editingActions: EditingActionsController?
 
     convenience init(editingActions: EditingActionsController) {
         self.init(editingActions: editingActions, configuration: WKWebViewConfiguration())
     }
 
-    init(editingActions: EditingActionsController, configuration: WKWebViewConfiguration) {
+    init(editingActions: EditingActionsController?, configuration: WKWebViewConfiguration) {
         self.editingActions = editingActions
 
         super.init(frame: .zero, configuration: configuration)
@@ -59,7 +61,7 @@ final class WebView: WKWebView {
     }
 
     override func buildMenu(with builder: any UIMenuBuilder) {
-        editingActions.buildMenu(with: builder)
+        editingActions?.buildMenu(with: builder)
 
         // Don't call super as it is the only way to remove the
         // "Copy Link with Highlight" menu item.
@@ -69,12 +71,12 @@ final class WebView: WKWebView {
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         super.canPerformAction(action, withSender: sender)
-            && editingActions.canPerformAction(action)
+            && editingActions?.canPerformAction(action) == true
     }
 
     override func copy(_ sender: Any?) {
         Task {
-            await editingActions.copy()
+            await editingActions?.copy()
         }
     }
 
@@ -84,7 +86,7 @@ final class WebView: WKWebView {
     }
 
     private func setupDragAndDrop() {
-        if !editingActions.canCopy {
+        if let editingActions, !editingActions.canCopy {
             guard
                 let webScrollView = subviews.first(where: { $0 is UIScrollView }),
                 let contentView = webScrollView.subviews.first(where: { $0.interactions.count > 1 }),

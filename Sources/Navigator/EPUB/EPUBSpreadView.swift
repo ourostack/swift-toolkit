@@ -109,9 +109,14 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 
         // A spread that reuses web views loads in the one its predecessor let go, whose page process is running
         // (`WebViewReuse`); a cold process would hold its load for seconds.
+        // With none, it loads in the web view made ahead of any navigator (`WarmWebView`), whose process started
+        // before the book opened. That web view holds its warm page until this spread's load replaces it, so only a
+        // spread that loads with a navigation of its own takes it, and waits for that load's commit as a reused one
+        // does.
         let reused = Self.reusesWebView ? viewModel.reusableWebViews.take() : nil
-        webView = reused.map(Self.prepareForReuse) ?? Self.makeWebView(viewModel: viewModel)
-        awaitsOwnCommit = reused != nil
+        let warm = reused == nil && Self.reusesWebView ? WarmWebView.take(for: viewModel) : nil
+        webView = (reused ?? warm).map(Self.prepareForReuse) ?? Self.makeWebView(viewModel: viewModel)
+        awaitsOwnCommit = reused != nil || warm != nil
 
         super.init(frame: .zero)
 
@@ -173,7 +178,8 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 
     /// Clears a web view let go by a spread taken down of everything that spread
     /// set on it, so it starts as a new one would. Its document stays until the
-    /// new spread's load replaces it.
+    /// new spread's load replaces it. A web view made ahead (`WarmWebView`) is
+    /// cleared the same way of whatever the app set on it.
     private static func prepareForReuse(_ webView: WebView) -> WebView {
         webView.removeFromSuperview()
         let content = webView.configuration.userContentController
@@ -186,6 +192,10 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         webView.transform = .identity
         webView.alpha = 1
         webView.isHidden = false
+        // A web view made ahead may have been parked in a window, faint and untouchable (`WarmWebView`).
+        webView.isUserInteractionEnabled = true
+        webView.accessibilityElementsHidden = false
+        webView.accessibilityElements = nil
         webView.scrollView.contentInset = .zero
         webView.scrollView.setZoomScale(1, animated: false)
         webView.scrollView.setContentOffset(.zero, animated: false)
@@ -195,7 +205,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     /// A reused web view still holds the document of the spread before: until
     /// this spread's own load commits, any message is that document's, never
     /// this spread's.
-    private var awaitsOwnCommit = false
+    private(set) var awaitsOwnCommit = false
 
     /// The navigation that loads this spread's resource, when the spread loads
     /// it with one (`awaitsOwnCommit`).
