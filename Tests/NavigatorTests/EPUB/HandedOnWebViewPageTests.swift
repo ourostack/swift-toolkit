@@ -63,7 +63,7 @@ final class HandedOnWebViewPageTests: XCTestCase {
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {}
     }
 
-    private let check = "[typeof window.closedBookMarker, typeof (window.webkit.messageHandlers.closedBook), String(window.getSelection()), document.body ? document.body.textContent : ''].join('|')"
+    private let check = "[typeof window.closedBookMarker, typeof (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.closedBook), String(window.getSelection()), document.body ? document.body.textContent : ''].join('|')"
 
     func testTheNextBooksPageSeesNothingTheClosedBookSet() throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
