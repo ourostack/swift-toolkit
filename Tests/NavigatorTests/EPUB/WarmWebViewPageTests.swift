@@ -61,4 +61,27 @@ final class WarmWebViewPageTests: XCTestCase {
         XCTAssertEqual(ups, 1, "it said it was up more than once")
         warm.removeFromSuperview()
     }
+
+    /// Its page goes out as a book's chapters do, `application/xhtml+xml`. WebKit on iOS checks each main document that
+    /// isn't `text/html` or `text/plain` against QuickLook's previewable types, once in each process, and the first check
+    /// in a process loads QuickLook: with accessibility off on CI, 2.6 to 3.1 s in the page process before it asked for
+    /// the chapter's policy (gatefold#1070, run 47599134352). Served as XHTML, the warm page pays that before the tap.
+    func testItsPageGoesOutAsXHTMLAsABooksChaptersDo() throws {
+        var ups = 0
+        let warm = try XCTUnwrap(EPUBNavigatorViewController.prewarmWebView { ups += 1 } as? WKWebView)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
+        warm.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        window.addSubview(warm)
+        wait(120) { ups > 0 }
+        XCTAssertEqual(ups, 1, "its page never said it was up: loading \(warm.isLoading), progress \(warm.estimatedProgress)")
+        var type: Any?
+        var answered = false
+        warm.evaluateJavaScript("document.contentType") { value, _ in
+            type = value
+            answered = true
+        }
+        wait(60) { answered }
+        XCTAssertEqual(type as? String, "application/xhtml+xml", "its page went out as another type")
+        warm.removeFromSuperview()
+    }
 }
