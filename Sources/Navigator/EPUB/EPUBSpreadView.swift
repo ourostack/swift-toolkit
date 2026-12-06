@@ -203,7 +203,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     /// A reused web view still holds the document of the spread before: until
     /// this spread's own load commits, any message is that document's, never
     /// this spread's.
-    private var awaitsOwnCommit = false
+    private(set) var awaitsOwnCommit = false
 
     /// The navigation that loads this spread's resource, when the spread loads
     /// it with one (`awaitsOwnCommit`).
