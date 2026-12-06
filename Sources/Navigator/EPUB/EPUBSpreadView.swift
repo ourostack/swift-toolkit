@@ -155,7 +155,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         clear()
     }
 
-    private static func makeWebView(viewModel: EPUBNavigatorViewModel) -> WebView {
+    static func makeWebView(viewModel: EPUBNavigatorViewModel) -> WebView {
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(viewModel.server, forURLScheme: viewModel.server.scheme)
         config.mediaTypesRequiringUserActionForPlayback = .all

@@ -168,6 +168,8 @@ import WebKit
         WarmWebView.release()
         let model = viewModel()
         let spread = try spreadView(model)
-        #expect(spread.webView.configuration.urlSchemeHandler(forURLScheme: model.server.scheme) === model.server)
+        // Through a slot, as a web view made ahead's requests go, so it can be handed on (`WarmWebView.adopt`).
+        let slot = spread.webView.configuration.urlSchemeHandler(forURLScheme: model.server.scheme) as? WebViewSchemeSlot
+        #expect(slot?.server === model.server)
     }
 }

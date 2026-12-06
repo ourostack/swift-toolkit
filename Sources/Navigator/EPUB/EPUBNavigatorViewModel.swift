@@ -40,6 +40,9 @@ enum EPUBScriptScope {
     /// views carry this view model's scheme handler.
     let reusableWebViews = WebViewReuse<WebView>()
 
+    /// Where the navigator's first spread's web view came from (`EPUBNavigatorViewController.firstSpreadWebView`).
+    var firstSpreadWebView: EPUBNavigatorViewController.WebViewOrigin?
+
     /// Format sniffer used to infer the media type of resources served with
     /// the `server`.
     let formatSniffer: FormatSniffer
