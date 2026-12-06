@@ -168,6 +168,15 @@ enum WarmWebView {
 final class WebViewSchemeSlot: NSObject, WKURLSchemeHandler {
     weak var server: WebViewServer?
 
+    /// The server each request in progress was handed to, so WebKit's stop of it reaches that server even once the slot
+    /// has let go of it (`WarmWebView.adopt`) or has the next navigator's (`WarmWebView.take`). WebKit throws when a
+    /// stopped request is answered, which ends the app. Neither the request nor its server is held: an entry goes
+    /// with either.
+    private let startedBy = NSMapTable<AnyObject, WebViewServer>(
+        keyOptions: [.weakMemory, .objectPointerPersonality],
+        valueOptions: .weakMemory
+    )
+
     func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
         if urlSchemeTask.request.url == WarmWebView.page {
             // XHTML, as a book's chapters go out: WebKit on iOS checks each main document that isn't text/html or
@@ -183,10 +192,13 @@ final class WebViewSchemeSlot: NSObject, WKURLSchemeHandler {
             urlSchemeTask.didFailWithError(URLError(.cancelled))
             return
         }
+        startedBy.setObject(server, forKey: urlSchemeTask)
         server.webView(webView, start: urlSchemeTask)
     }
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
+        let server = startedBy.object(forKey: urlSchemeTask)
+        startedBy.removeObject(forKey: urlSchemeTask)
         server?.webView(webView, stop: urlSchemeTask)
     }
 }
