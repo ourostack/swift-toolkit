@@ -25,6 +25,9 @@ window.addEventListener(
 window.addEventListener(
   "load",
   function () {
+    // The page's width as it loads, before any frame: a scroll asked of the
+    // page before its first frame snaps by it (see `snapOffset`).
+    viewportWidth = window.innerWidth;
     var pendingResize;
     const observer = new ResizeObserver(() => {
       if (pendingResize) {
@@ -313,10 +316,18 @@ function scrollTo({ left, top, animated } = {}) {
 }
 
 // Snap the offset to the screen width (page width).
+// The width is learned in a frame after the page's load. A page that has had
+// no frame yet (hidden, just loaded) snaps by its width as it is now: a snap by
+// 0 is NaN, and a scroll to NaN goes to 0, the page's first screen. With no
+// width at all, the offset is left unsnapped.
 function snapOffset(offset) {
   const delta = isRTL() ? -1 : 1;
   const value = offset + delta;
-  return value - (value % viewportWidth);
+  const width = viewportWidth || window.innerWidth;
+  if (!width) {
+    return offset;
+  }
+  return value - (value % width);
 }
 
 function snapCurrentPosition() {
