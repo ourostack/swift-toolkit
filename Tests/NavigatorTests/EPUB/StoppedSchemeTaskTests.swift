@@ -16,7 +16,8 @@ import WebKit
 /// must reach the server answering it, whichever server the slot has by then, so it is never answered.
 @MainActor struct StoppedSchemeTaskTests {
     /// A request as WebKit hands it to a scheme handler. It notes what it is told, and what it is told once stopped.
-    @MainActor private final class Request: NSObject, WKURLSchemeTask {
+    /// WebKit tells it only on the main thread, as the server does here.
+    private final class Request: NSObject, WKURLSchemeTask, @unchecked Sendable {
         let request: URLRequest
         var stopped = false
         private(set) var told: [String] = []
@@ -33,10 +34,21 @@ import WebKit
             }
         }
 
-        func didReceive(_ response: URLResponse) { tell("response") }
-        func didReceive(_ data: Data) { tell("data") }
-        func didFinish() { tell("finish") }
-        func didFailWithError(_ error: any Error) { tell("error") }
+        func didReceive(_ response: URLResponse) {
+            tell("response")
+        }
+
+        func didReceive(_ data: Data) {
+            tell("data")
+        }
+
+        func didFinish() {
+            tell("finish")
+        }
+
+        func didFailWithError(_ error: any Error) {
+            tell("error")
+        }
     }
 
     /// Holds each chapter read until opened, so a request is stopped while the server is still answering it.
@@ -62,7 +74,7 @@ import WebKit
     private func until(_ seconds: Double = 5, _ done: () -> Bool) async throws {
         let end = Date().addingTimeInterval(seconds)
         while !done(), Date() < end {
-            try await Task.sleep(for: .milliseconds(10))
+            try await Task.sleep(nanoseconds: 10_000_000)
         }
     }
 
@@ -93,7 +105,7 @@ import WebKit
         try await until { answered.told.contains("finish") }
         #expect(answered.told == ["response", "data", "finish"], "the request never stopped was not answered")
         // Both reads were let through together: give the stopped one's task as long again to answer, if it would.
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(nanoseconds: 100_000_000)
         withExtendedLifetime(server) {}
         return (stopped, answered)
     }
@@ -108,6 +120,44 @@ import WebKit
         let (stopped, _) = try await stopOne(onceTheSlotMovesOnTo: next)
         #expect(stopped.toldOnceStopped.isEmpty, "WebKit's stopped request was told \(stopped.toldOnceStopped)")
         withExtendedLifetime(next) {}
+    }
+
+    /// The closed book's stop comes once the next book's navigator has the slot, while the next book's own first
+    /// request is being answered: the stop is the closed book's request's alone, and the next book's is answered.
+    @Test func theClosedBooksStopLeavesTheNextBooksRequestAnswered() async throws {
+        let closed = WebViewServer(scheme: "readium", formatSniffer: DefaultFormatSniffer())
+        let next = WebViewServer(scheme: "readium", formatSniffer: DefaultFormatSniffer())
+        let gate = Gate()
+        let chapter = { (server: WebViewServer) in
+            server.serve(at: UUID().uuidString) { _ in
+                await gate.pass()
+                return (DataResource(string: "<!DOCTYPE html><html><body><p>Chapter</p></body></html>"), .xhtml)
+            }
+        }
+        let closedBase = chapter(closed)
+        let nextBase = chapter(next)
+        let slot = WebViewSchemeSlot()
+        let webView = WKWebView(frame: .zero)
+
+        slot.server = closed
+        let closedRequest = Request(closedBase.url.appendingPathComponent("chapter9.xhtml"))
+        slot.webView(webView, start: closedRequest)
+        try await until { gate.waiting == 1 }
+        slot.server = nil
+        slot.server = next
+        let nextRequest = Request(nextBase.url.appendingPathComponent("chapter1.xhtml"))
+        slot.webView(webView, start: nextRequest)
+        try await until { gate.waiting == 2 }
+        #expect(gate.waiting == 2, "the servers never read both chapters")
+
+        closedRequest.stopped = true
+        slot.webView(webView, stop: closedRequest)
+        gate.open()
+        try await until { nextRequest.told.contains("finish") }
+        #expect(nextRequest.told == ["response", "data", "finish"], "the next book's request was told \(nextRequest.told)")
+        try await Task.sleep(nanoseconds: 100_000_000)
+        #expect(closedRequest.toldOnceStopped.isEmpty, "the closed book's stopped request was told \(closedRequest.toldOnceStopped)")
+        withExtendedLifetime((closed, next)) {}
     }
 
     /// The slot's own record of a request goes with the request: it holds neither the request nor its server.
