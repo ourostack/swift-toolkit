@@ -164,3 +164,4 @@ Using the toolkit with Readium LCP requires additional dependencies, including t
 ## Credits
 
 This project is tested with BrowserStack.
+
