@@ -289,7 +289,7 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     private let loadPositionsByReadingOrder: () async -> ReadResult<[[Locator]]>
     private var positionsByReadingOrder: [[Locator]] = []
 
-    private let viewModel: EPUBNavigatorViewModel
+    let viewModel: EPUBNavigatorViewModel
     public var publication: Publication {
         viewModel.publication
     }
@@ -416,6 +416,9 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         // Removed from its parent, the navigator is done with its publication:
         // the web view kept for its next spread goes now, not when its keep ends.
         if parent == nil {
+            if handsOnWebViewWhenRemoved, let webView = viewModel.reusableWebViews.take() {
+                WarmWebView.adopt(webView)
+            }
             viewModel.reusableWebViews.drain()
         }
     }
@@ -690,6 +693,31 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     /// window is suspended.
     public static func prewarmWebView(up: @escaping @MainActor () -> Void = {}) -> UIView {
         WarmWebView.make(up: up)
+    }
+
+    /// Removed from its parent (the book closed), the navigator hands the web view its last spread let go to the next
+    /// navigator's first spread, in place of a web view made ahead (`prewarmWebView()`), when none is kept. That web
+    /// view's page process is through its first page, so the next book's first spread waits on no new process: on
+    /// Gatefold's CI a later open went from a median 5259 ms to 88 ms (gatefold#1084). The web view first loads the warm
+    /// page, which leaves nothing of this book in it: no scripts, script message handlers, page globals or selection.
+    /// It is let go on a memory warning and when the app goes to the background, as a web view made ahead is.
+    public var handsOnWebViewWhenRemoved = false
+
+    /// Where a spread's web view came from.
+    public enum WebViewOrigin: String, Sendable {
+        /// Handed on by the navigator of the book before (`handsOnWebViewWhenRemoved`).
+        case handedOn = "handed_on"
+        /// Made ahead of any navigator (`prewarmWebView()`).
+        case madeAhead = "made_ahead"
+        /// Let go by a spread of this navigator taken down (`WebViewReuse`).
+        case reused
+        /// Made for the spread, with a new page process.
+        case new
+    }
+
+    /// Where this navigator's first spread's web view came from; nil until that spread is made.
+    public var firstSpreadWebView: WebViewOrigin? {
+        viewModel.firstSpreadWebView
     }
 
     /// Whether a web view made ahead (`prewarmWebView()`) is kept: not yet taken by a spread, nor let go.

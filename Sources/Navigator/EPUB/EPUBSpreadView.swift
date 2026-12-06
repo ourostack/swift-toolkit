@@ -114,9 +114,13 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         // spread that loads with a navigation of its own takes it, and waits for that load's commit as a reused one
         // does.
         let reused = Self.reusesWebView ? viewModel.reusableWebViews.take() : nil
+        let warmOrigin = WarmWebView.keptOrigin
         let warm = reused == nil && Self.reusesWebView ? WarmWebView.take(for: viewModel) : nil
         webView = (reused ?? warm).map(Self.prepareForReuse) ?? Self.makeWebView(viewModel: viewModel)
         awaitsOwnCommit = reused != nil || warm != nil
+        if viewModel.firstSpreadWebView == nil {
+            viewModel.firstSpreadWebView = reused != nil ? .reused : warm != nil ? warmOrigin : .new
+        }
 
         super.init(frame: .zero)
 
@@ -155,9 +159,13 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         clear()
     }
 
-    private static func makeWebView(viewModel: EPUBNavigatorViewModel) -> WebView {
+    static func makeWebView(viewModel: EPUBNavigatorViewModel) -> WebView {
         let config = WKWebViewConfiguration()
-        config.setURLSchemeHandler(viewModel.server, forURLScheme: viewModel.server.scheme)
+        // Through a slot, as a web view made ahead's requests go (`WebViewSchemeSlot`): once its navigator is done, the
+        // web view can go on to the next navigator's server (`WarmWebView.adopt`).
+        let slot = WebViewSchemeSlot()
+        slot.server = viewModel.server
+        config.setURLSchemeHandler(slot, forURLScheme: viewModel.server.scheme)
         config.mediaTypesRequiringUserActionForPlayback = .all
 
         // Disable the Apple Intelligence Writing tools in the web views.
