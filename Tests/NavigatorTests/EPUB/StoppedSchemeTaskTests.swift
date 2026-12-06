@@ -70,8 +70,9 @@ import WebKit
         }
     }
 
-    /// Waits up to `seconds` for `done`.
-    private func until(_ seconds: Double = 5, _ done: () -> Bool) async throws {
+    /// Waits up to `seconds` for `done`. The suites run together on the main actor, so a step here can wait seconds
+    /// for its turn (a test of nothing slow took 12 s on CI).
+    private func until(_ seconds: Double = 30, _ done: () -> Bool) async throws {
         let end = Date().addingTimeInterval(seconds)
         while !done(), Date() < end {
             try await Task.sleep(nanoseconds: 10_000_000)
@@ -93,6 +94,8 @@ import WebKit
         let webView = WKWebView(frame: .zero)
         let stopped = Request(base.url.appendingPathComponent("chapter1.xhtml"))
         let answered = Request(base.url.appendingPathComponent("chapter2.xhtml"))
+        // The server notes how far it got with the request never stopped, as it does a spread's document.
+        server.expectDocument(answered.request.url!, in: webView)
         slot.webView(webView, start: stopped)
         slot.webView(webView, start: answered)
         try await until { gate.waiting == 2 }
@@ -103,9 +106,13 @@ import WebKit
         slot.webView(webView, stop: stopped)
         gate.open()
         try await until { answered.told.contains("finish") }
-        #expect(answered.told == ["response", "data", "finish"], "the request never stopped was not answered")
-        // Both reads were let through together: give the stopped one's task as long again to answer, if it would.
-        try await Task.sleep(nanoseconds: 100_000_000)
+        #expect(
+            answered.told == ["response", "data", "finish"],
+            "the request never stopped was not answered; the server got to \(String(describing: server.documentServe(in: webView)))"
+        )
+        // Both reads were let through together, so the stopped one's task is as far on: give it a while more to
+        // answer, if it would. Unfixed, it had answered by now on CI.
+        try await Task.sleep(nanoseconds: 500_000_000)
         withExtendedLifetime(server) {}
         return (stopped, answered)
     }
@@ -155,7 +162,7 @@ import WebKit
         gate.open()
         try await until { nextRequest.told.contains("finish") }
         #expect(nextRequest.told == ["response", "data", "finish"], "the next book's request was told \(nextRequest.told)")
-        try await Task.sleep(nanoseconds: 100_000_000)
+        try await Task.sleep(nanoseconds: 500_000_000)
         #expect(closedRequest.toldOnceStopped.isEmpty, "the closed book's stopped request was told \(closedRequest.toldOnceStopped)")
         withExtendedLifetime((closed, next)) {}
     }
