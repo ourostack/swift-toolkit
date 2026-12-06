@@ -4,6 +4,9 @@ on:
   push:
     branches: [ main, develop ]
   pull_request:
+    # ready_for_review too: on a draft every job is skipped, and main's ruleset counts a skipped required check as
+    # passed, so a draft marked ready must run its checks before it can merge.
+    types: [ opened, synchronize, reopened, ready_for_review ]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
