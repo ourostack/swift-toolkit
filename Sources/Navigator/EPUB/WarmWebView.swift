@@ -28,7 +28,7 @@ enum WarmWebView {
     static let scheme = "readium"
 
     /// The small page it loads, answered by its scheme slot (`WebViewSchemeSlot`), never by a navigator's server.
-    static let page = URL(string: "\(scheme)://warm/index.html")!
+    static let page = URL(string: "\(scheme)://warm/index.xhtml")!
 
     private(set) static var kept: WebView?
 
@@ -123,9 +123,12 @@ final class WebViewSchemeSlot: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
         if urlSchemeTask.request.url == WarmWebView.page {
-            let html = Data("<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body></body></html>".utf8)
-            urlSchemeTask.didReceive(URLResponse(url: WarmWebView.page, mimeType: "text/html", expectedContentLength: html.count, textEncodingName: "utf-8"))
-            urlSchemeTask.didReceive(html)
+            // XHTML, as a book's chapters go out: WebKit on iOS checks each main document that isn't text/html or
+            // text/plain against QuickLook's previewable types, and the first check in a process loads QuickLook, 2.6
+            // to 3.1 s in the page process on CI with accessibility off (gatefold#1070). Here it is paid before the tap.
+            let page = Data("<?xml version=\"1.0\" encoding=\"utf-8\"?><!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><meta charset=\"utf-8\"/></head><body></body></html>".utf8)
+            urlSchemeTask.didReceive(URLResponse(url: WarmWebView.page, mimeType: "application/xhtml+xml", expectedContentLength: page.count, textEncodingName: "utf-8"))
+            urlSchemeTask.didReceive(page)
             urlSchemeTask.didFinish()
             return
         }
