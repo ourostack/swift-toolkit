@@ -109,7 +109,35 @@ enum WarmWebView {
     /// not when one is kept already, nor when its requests don't go through a slot.
     @discardableResult
     static func adopt(_ webView: WebView) -> Bool {
-        false
+        guard kept == nil,
+              let slot = webView.configuration.urlSchemeHandler(forURLScheme: scheme) as? WebViewSchemeSlot
+        else {
+            return false
+        }
+        letsGoWhenTheAppNeedsIt()
+        webView.stopLoading()
+        slot.server = nil
+        webView.removeFromSuperview()
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.scrollView.delegate = nil
+        webView.editingActions = nil
+        if #available(iOS 16.0, *) {
+            webView.findInteraction?.dismissFindNavigator()
+        }
+        let content = webView.configuration.userContentController
+        content.removeAllUserScripts()
+        content.removeAllScriptMessageHandlers()
+        content.addUserScript(
+            WKUserScript(source: EPUBReflowableSpreadView.reflowableScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        )
+        kept = webView
+        keptIsHandedOn = true
+        isUp = false
+        waiting = []
+        webView.navigationDelegate = watcher
+        webView.load(URLRequest(url: page))
+        return true
     }
 
     /// Lets go of the web view kept.
