@@ -110,11 +110,13 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         // A spread that reuses web views loads in the one its predecessor let go, whose page process is running
         // (`WebViewReuse`); a cold process would hold its load for seconds.
         // With none, it loads in the web view made ahead of any navigator (`WarmWebView`), whose process started
-        // before the book opened; it holds no document.
+        // before the book opened. That web view holds its warm page until this spread's load replaces it, so only a
+        // spread that loads with a navigation of its own takes it, and waits for that load's commit as a reused one
+        // does.
         let reused = Self.reusesWebView ? viewModel.reusableWebViews.take() : nil
-        let warm = reused == nil ? WarmWebView.take(for: viewModel) : nil
+        let warm = reused == nil && Self.reusesWebView ? WarmWebView.take(for: viewModel) : nil
         webView = (reused ?? warm).map(Self.prepareForReuse) ?? Self.makeWebView(viewModel: viewModel)
-        awaitsOwnCommit = reused != nil
+        awaitsOwnCommit = reused != nil || warm != nil
 
         super.init(frame: .zero)
 

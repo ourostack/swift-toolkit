@@ -683,8 +683,13 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     /// book opens. Called again, it returns the same web view until a spread takes it. An app may put it in a window
     /// for a moment, so WebKit starts its window-side services too; the spread that takes it moves it into its own view.
     /// It is let go on a memory warning and when the app goes to the background.
+    ///
+    /// It loads a small page with the reader's script, so its page process does its start-up work now. `up` is called
+    /// once: when that page is up (or failed, or its process ended), or when a spread takes the web view or it is let go
+    /// before that. An app that put it in a window keeps it there until then: a page process whose web view is in no
+    /// window is suspended.
     public static func prewarmWebView(up: @escaping @MainActor () -> Void = {}) -> UIView {
-        WarmWebView.make()
+        WarmWebView.make(up: up)
     }
 
     /// Whether a web view made ahead (`prewarmWebView()`) is kept: not yet taken by a spread, nor let go.

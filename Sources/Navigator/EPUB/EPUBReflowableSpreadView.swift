@@ -15,7 +15,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     private var topConstraint: NSLayoutConstraint!
     private var bottomConstraint: NSLayoutConstraint!
 
-    private static let reflowableScript = loadScript(named: "readium-reflowable")
+    /// Also run in the page of the web view made ahead (`WarmWebView`).
+    static let reflowableScript = loadScript(named: "readium-reflowable")
 
     required init(
         viewModel: EPUBNavigatorViewModel,
