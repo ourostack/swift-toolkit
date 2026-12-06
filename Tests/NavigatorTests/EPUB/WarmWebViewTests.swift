@@ -125,13 +125,19 @@ import WebKit
         WebKitWarmth.warm()
         let ups = Ups()
         let warm = try #require(EPUBNavigatorViewController.prewarmWebView { ups.count += 1 } as? WKWebView)
+        // Shown, as an app parks it (in its key window): a page process whose web view was in no window when it
+        // launched, nor in a shown one after, never asked for the page here (run 47587983932).
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
+        warm.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
         window.addSubview(warm)
-        let end = Date().addingTimeInterval(300)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let end = Date().addingTimeInterval(120)
         while ups.count == 0, Date() < end {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
-        #expect(ups.count == 1, "its page never said it was up")
+        let loading = warm.isLoading, progress = warm.estimatedProgress
+        #expect(ups.count == 1, "its page never said it was up: loading \(loading), progress \(progress)")
         #expect(warm.url?.scheme == "readium", "it loaded \(String(describing: warm.url))")
         var reflowable: Any?
         var answered = false
