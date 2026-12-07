@@ -59,6 +59,21 @@ import UIKit
         #expect(view.slideSnapshotsTaken == 1)
     }
 
+    /// An app that covers the slide itself (Gatefold draws its own page turns) takes neither the snapshot nor the 0.1 s
+    /// wait behind it: on every turn into the next chapter, that wait alone held Gatefold's turn for 100 ms of the
+    /// 125 to 294 ms it took (Gatefold probe 47782598339), against 2 to 40 ms for a turn within the chapter.
+    @Test func aSlideTheAppCoversTakesNoSnapshotAndNoWait() async {
+        let (window, view, pages) = pagination(at: CGRect(x: 0, y: 0, width: 300, height: 400))
+        defer { window.isHidden = true; withExtendedLifetime(pages) {} }
+        view.appCoversSlides = true
+        let start = Date()
+        #expect(await view.goToIndex(1, location: .start, options: NavigatorGoOptions(animated: false)))
+        let took = Date().timeIntervalSince(start)
+        #expect(view.currentIndex == 1)
+        #expect(view.slideSnapshotsTaken == 0, "a slide the app covers took a snapshot")
+        #expect(took < 0.08, "a slide the app covers waited \(Int(took * 1000)) ms")
+    }
+
     @Test func aSlidePartlyOnScreenIsCoveredByASnapshot() async {
         let (window, view, pages) = pagination(at: CGRect(x: 200, y: 0, width: 300, height: 400))
         defer { window.isHidden = true; withExtendedLifetime(pages) {} }

@@ -62,8 +62,40 @@ final class PaginationView: UIView, Loggable {
 
     /// Number of positions (as in `Publication.positionList`) to preload before and after the
     /// current page.
-    private let preloadPreviousPositionCount: Int
-    private let preloadNextPositionCount: Int
+    private var preloadPreviousPositionCount: Int
+    private var preloadNextPositionCount: Int
+
+    /// Whether the app asked for neighbours after the open (`setPreload`): a turn into the resource beside then keeps
+    /// the one it left as its neighbour (`setCurrentIndex`).
+    private var neighboursAskedFor = false
+
+    /// Changes how many positions load beside the page in view, from now on: the neighbours now inside them load after
+    /// whatever is loading, and a page view outside them is taken down. A page in view is always reported before its
+    /// neighbours load (`loadNextPage`), so neighbours asked for once the page shows never hold it. Asked again for
+    /// the counts it has, it does nothing.
+    func setPreload(previous: Int, next: Int) {
+        guard !neighboursAskedFor || previous != preloadPreviousPositionCount || next != preloadNextPositionCount else {
+            return
+        }
+        neighboursAskedFor = previous + next > 0
+        preloadPreviousPositionCount = previous
+        preloadNextPositionCount = next
+        guard !isEmpty else {
+            return
+        }
+        let lastIndex = scheduleLoadPages(from: currentIndex, upToPositionCount: next, direction: .forward, location: .start)
+        let firstIndex = scheduleLoadPages(from: currentIndex, upToPositionCount: previous, direction: .backward, location: .end)
+        flushViews(outside: firstIndex ... lastIndex)
+        loadPages()
+    }
+
+    private func flushViews(outside kept: ClosedRange<Int>) {
+        for (i, view) in loadedViews where !kept.contains(i) {
+            view.removeFromSuperview()
+            loadedViews.removeValue(forKey: i)
+        }
+        loadingIndexQueue.removeAll { !kept.contains($0.index) }
+    }
 
     /// Queue of page index to be loaded next.
     private var loadingIndexQueue: [(index: Int, location: PageLocation)] = []
@@ -232,36 +264,42 @@ final class PaginationView: UIView, Loggable {
         let movingBackward = (currentIndex - 1 == index)
         let location = location ?? (movingBackward ? .end : .start)
 
+        // Neighbours asked for after the open: a turn into the resource beside keeps the one it left as its neighbour,
+        // and loads none. Just across a resource's start, a turn back is the likelier next crossing, and the one ahead
+        // loaded now, during the turn, would be dropped as soon as the app asked for the one left again (Gatefold's
+        // iPad probe 47772607054).
+        if neighboursAskedFor, !isEmpty, abs(index - currentIndex) == 1, loadedViews[currentIndex] != nil {
+            (preloadPreviousPositionCount, preloadNextPositionCount) = index > currentIndex ? (1, 0) : (0, 1)
+        }
+
         currentIndex = index
 
         // To make sure that the views the most likely to be visible are loaded first, we first load
         // the current one, then the next ones and to finish the previous ones.
-        scheduleLoadPage(at: index, location: location)
+        // The current one goes first, ahead of neighbours still queued from the page before.
+        loadingIndexQueue.removeAll { $0.index == index }
+        loadingIndexQueue.insert((index: index, location: location), at: 0)
         let lastIndex = scheduleLoadPages(from: index, upToPositionCount: preloadNextPositionCount, direction: .forward, location: .start)
         let firstIndex = scheduleLoadPages(from: index, upToPositionCount: preloadPreviousPositionCount, direction: .backward, location: .end)
 
-        for (i, view) in loadedViews {
-            // Flushes the views that are not needed anymore.
-            guard firstIndex ... lastIndex ~= i else {
-                view.removeFromSuperview()
-                loadedViews.removeValue(forKey: i)
-                continue
-            }
-        }
+        // Flushes the views that are not needed anymore, and the loads queued for them.
+        flushViews(outside: firstIndex ... lastIndex)
 
         loadPages()
     }
 
     private func loadPages() {
         loadPagesTask.replace { @MainActor in
-            await loadNextPage()
+            await loadNextPage(reportsAfter: true)
             delegate?.paginationViewDidUpdateViews(self)
         }
     }
 
     private var loadPagesTask: Task<Void, Never>?
 
-    private func loadNextPage() async {
+    /// Loads the queued page views in turn. `reportsAfter`: the first one, the page in view, is reported as soon as it
+    /// has loaded when neighbours are still queued behind it, so they never hold it.
+    private func loadNextPage(reportsAfter: Bool = false) async {
         guard let (index, location) = loadingIndexQueue.popFirst() else {
             return
         }
@@ -280,6 +318,9 @@ final class PaginationView: UIView, Loggable {
         }
 
         await view.go(to: location, animated: false)
+        if reportsAfter, !loadingIndexQueue.isEmpty {
+            delegate?.paginationViewDidUpdateViews(self)
+        }
         await loadNextPage()
     }
 
@@ -355,6 +396,9 @@ final class PaginationView: UIView, Loggable {
     /// Snapshots taken to cover a slide (`slideToView`), for tests.
     private(set) var slideSnapshotsTaken = 0
 
+    /// The app covers a slide to the resource beside with its own view (`EPUBNavigatorViewController.appCoversSlides`).
+    var appCoversSlides = false
+
     private func slideToView(at index: Int, location: PageLocation, animated: Bool) async {
         let fromOffset = scrollView.contentOffset
         let targetOffset = CGPoint(x: xOffsetForIndex(index), y: fromOffset.y)
@@ -369,7 +413,8 @@ final class PaginationView: UIView, Loggable {
         //
         // A view that shows nothing in its window (a navigator laid out off screen) has nothing to cover, and the
         // snapshot waits on the render server on the main thread, 393 to 1252 ms on CI's simulator.
-        let covered = showsInWindow
+        // An app that covers the slide itself (`appCoversSlides`) needs neither the snapshot nor the wait behind it.
+        let covered = showsInWindow && !appCoversSlides
         var snapshot: UIView?
         if covered {
             slideSnapshotsTaken += 1

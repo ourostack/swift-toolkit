@@ -591,15 +591,41 @@ open class EPUBNavigatorViewController: InputObservableViewController,
 
     private var paginationView: PaginationView?
 
+    /// Preload counts set after the open (`preload(previousPositions:nextPositions:)`), in place of the configuration's.
+    private var preloadSet: (previous: Int, next: Int)?
+
+    /// How many positions load beside the spread in view, before and after it, from now on, in place of
+    /// `Configuration.preloadPreviousPositionCount` and `preloadNextPositionCount`: 0 and 1 keep the next resource
+    /// loaded, so a turn into it finds it ready, and a jump drops what it left. The spread in view is reported as soon
+    /// as it has loaded, before any neighbour, so neighbours asked for once the first page shows never hold a page.
+    /// Nothing is preloaded in a publication without positions.
+    public func preload(previousPositions: Int, nextPositions: Int) {
+        preloadSet = (previousPositions, nextPositions)
+        guard !positionsByReadingOrder.isEmpty else {
+            return
+        }
+        paginationView?.setPreload(previous: previousPositions, next: nextPositions)
+    }
+
+    /// Whether the app covers a move to the resource beside with a view of its own, as an app that draws its own page
+    /// turns does. Off by default: the navigator covers the move with a snapshot of its pages and waits 0.1 s before
+    /// taking it away, to hide WebKit's glitch as a web view scrolls into view
+    /// (https://github.com/readium/swift-toolkit/issues/737#issuecomment-4090386881). On, it takes no snapshot and
+    /// doesn't wait, and the app keeps its own cover up until the page beneath has drawn.
+    public var appCoversSlides = false {
+        didSet { paginationView?.appCoversSlides = appCoversSlides }
+    }
+
     private func makePaginationView(hasPositions: Bool) -> PaginationView {
         let view = PaginationView(
             frame: .zero,
-            preloadPreviousPositionCount: hasPositions ? config.preloadPreviousPositionCount : 0,
-            preloadNextPositionCount: hasPositions ? config.preloadNextPositionCount : 0,
+            preloadPreviousPositionCount: hasPositions ? preloadSet?.previous ?? config.preloadPreviousPositionCount : 0,
+            preloadNextPositionCount: hasPositions ? preloadSet?.next ?? config.preloadNextPositionCount : 0,
             isScrollEnabled: isPaginationViewScrollingEnabled
         )
         view.delegate = self
         view.backgroundColor = .clear
+        view.appCoversSlides = appCoversSlides
         return view
     }
 
