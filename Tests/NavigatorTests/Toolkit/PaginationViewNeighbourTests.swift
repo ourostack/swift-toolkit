@@ -20,6 +20,8 @@ import UIKit
         var held: CheckedContinuation<Void, Never>?
         var holds = false
         var went = false
+        /// What the pagination last told it (`setInView`), nil before it said.
+        var inView: Bool?
 
         init(index: Int, frame: CGRect, holds: Bool) {
             self.index = index
@@ -39,6 +41,10 @@ import UIKit
 
         func letGo() {
             holds = false; held?.resume(); held = nil
+        }
+
+        func setInView(_ inView: Bool) {
+            self.inView = inView
         }
     }
 
@@ -134,6 +140,24 @@ import UIKit
         await until { pages.reports.count > 4 }
         #expect(view.loadedViews.keys.sorted() == [0, 1])
         #expect(view.loadedViews[1] === ahead)
+    }
+
+    /// Each page is told whether it is the one in view or one loaded beside it, as it is laid out and as a turn
+    /// moves the view: a spread beside it pauses its spinner (`EPUBSpreadView.setInView`). The chapter Gatefold keeps
+    /// loaded beside the page turned its spinner unseen for its whole load, 7.5 s on CI (main run 47898273044).
+    @Test func eachPageIsToldWhetherItIsInViewOrBesideIt() async {
+        let (window, view, pages) = pagination(holding: [1])
+        defer { window.isHidden = true; withExtendedLifetime(pages) {} }
+        await until { !pages.reports.isEmpty }
+        #expect(pages.made[0]?.inView == true, "the page in view was told so")
+        view.setPreload(previous: 0, next: 1)
+        await until { pages.made[1] != nil }
+        #expect(pages.made[1]?.inView == false, "the neighbour, still loading, was told it is beside the page")
+        pages.made[1]?.letGo()
+        await until { pages.made[1]?.went == true }
+        #expect(await view.goToIndex(1, location: .start, options: NavigatorGoOptions(animated: false)))
+        #expect(pages.made[1]?.inView == true, "a turn into it told it it is in view")
+        #expect(pages.made[0]?.inView == false, "and told the page it left that it is beside it now")
     }
 
     @Test func aJumpDropsTheNeighbourOfThePlaceItLeft() async {
