@@ -4,7 +4,7 @@
 //  available in the top-level LICENSE file of the project.
 //
 
-import Foundation
+import UIKit
 
 /// Keeps the web view of a spread view just taken down, for the next spread
 /// view to load its resource into.
@@ -38,8 +38,8 @@ final class WebViewReuse<View: AnyObject> {
         self.after = after
     }
 
-    /// Keeps `view` for the next spread, in place of any kept before.
-    func give(_ view: View) {
+    /// Keeps `view` for the next spread, in place of any kept before. `letGo` runs if it is let go rather than taken.
+    func give(_ view: View, letGo: @escaping @MainActor () -> Void = {}) {
         kept = view
         generation += 1
         let given = generation
@@ -70,4 +70,12 @@ final class WebViewReuse<View: AnyObject> {
             run()
         }
     }
+}
+
+/// Where a web view given waits for the next spread (`WebViewReuse`).
+@MainActor
+enum WebViewPark {
+    static func park(_ view: UIView, from page: UIView) {}
+
+    static func unpark(_ view: UIView) {}
 }
