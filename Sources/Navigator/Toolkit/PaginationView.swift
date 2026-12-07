@@ -32,6 +32,14 @@ enum PageLocation: Equatable {
 protocol PageView {
     /// Moves the page to the given internal location.
     func go(to location: PageLocation, animated: Bool) async
+
+    /// Whether this page is the one in view (`PaginationView.currentIndex`) or one loaded beside it, told as it is
+    /// laid out and each time the page in view changes. A page beside it is off screen: nothing in it should move.
+    func setInView(_ inView: Bool)
+}
+
+extension PageView {
+    func setInView(_ inView: Bool) {}
 }
 
 protocol PaginationViewDelegate: AnyObject {
