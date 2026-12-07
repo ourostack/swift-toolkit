@@ -38,7 +38,7 @@ import WebKit
     /// A navigator in a parent, one of whose spreads has been on screen and was taken down, as a closing book's are when
     /// its pagination view leaves; then `beforeRemoval` runs and the navigator is removed from its parent. Returns the web
     /// view that spread had.
-    private func closeABook(handingOn: Bool, beforeRemoval: () -> Void = {}) throws -> WebView {
+    private func closeABook(handingOn: Bool, in window: UIWindow? = nil, beforeRemoval: () -> Void = {}) throws -> WebView {
         let parent = UIViewController()
         let navigator = try EPUBNavigatorViewController(publication: publication, initialLocation: nil)
         parent.addChild(navigator)
@@ -46,6 +46,7 @@ import WebKit
         navigator.handsOnWebViewWhenRemoved = handingOn
         let spread = try spreadView(navigator.viewModel)
         let page = UIView()
+        window?.addSubview(page)
         page.addSubview(spread)
         spread.removeFromSuperview()
         beforeRemoval()
@@ -102,6 +103,18 @@ import WebKit
         let next = try spreadView(viewModel())
         #expect(next.webView === ahead)
         #expect(next.webView !== closed)
+    }
+
+    /// A closed book's web view that isn't handed on, because one made ahead is kept, leaves the window it waited in
+    /// (`WebViewPark`): left there, it would keep its page process running for good.
+    @Test func aClosedBooksWebViewNotHandedOnLeavesTheWindow() throws {
+        WarmWebView.release()
+        defer { WarmWebView.release() }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let closed = try closeABook(handingOn: true, in: window) { _ = EPUBNavigatorViewController.prewarmWebView() }
+        #expect(closed.superview == nil, "the closed book's web view still waits in \(String(describing: closed.superview))")
     }
 
     @Test func aMemoryWarningLetsItGo() throws {
