@@ -28,14 +28,18 @@ import UIKit
         }
 
         @available(*, unavailable)
-        required init?(coder: NSCoder) { fatalError() }
+        required init?(coder: NSCoder) {
+            fatalError()
+        }
 
         func go(to location: PageLocation, animated: Bool) async {
             if holds { await withCheckedContinuation { held = $0 } }
             went = true
         }
 
-        func letGo() { holds = false; held?.resume(); held = nil }
+        func letGo() {
+            holds = false; held?.resume(); held = nil
+        }
     }
 
     final class Pages: PaginationViewDelegate {
@@ -53,7 +57,9 @@ import UIKit
             reports.append(paginationView.loadedViews.keys.sorted())
         }
 
-        func paginationView(_ paginationView: PaginationView, positionCountAtIndex index: Int) -> Int { 1 }
+        func paginationView(_ paginationView: PaginationView, positionCountAtIndex index: Int) -> Int {
+            1
+        }
     }
 
     private func pagination(pages: Int = 5, holding: Set<Int> = []) -> (UIWindow, PaginationView, Pages) {
