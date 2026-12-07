@@ -607,6 +607,15 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         paginationView?.setPreload(previous: previousPositions, next: nextPositions)
     }
 
+    /// Whether the app covers a move to the resource beside with a view of its own, as an app that draws its own page
+    /// turns does. Off by default: the navigator covers the move with a snapshot of its pages and waits 0.1 s before
+    /// taking it away, to hide WebKit's glitch as a web view scrolls into view
+    /// (https://github.com/readium/swift-toolkit/issues/737#issuecomment-4090386881). On, it takes no snapshot and
+    /// doesn't wait, and the app keeps its own cover up until the page beneath has drawn.
+    public var appCoversSlides = false {
+        didSet { paginationView?.appCoversSlides = appCoversSlides }
+    }
+
     private func makePaginationView(hasPositions: Bool) -> PaginationView {
         let view = PaginationView(
             frame: .zero,
@@ -616,6 +625,7 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         )
         view.delegate = self
         view.backgroundColor = .clear
+        view.appCoversSlides = appCoversSlides
         return view
     }
 

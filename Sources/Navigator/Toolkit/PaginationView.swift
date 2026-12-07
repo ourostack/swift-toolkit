@@ -396,6 +396,9 @@ final class PaginationView: UIView, Loggable {
     /// Snapshots taken to cover a slide (`slideToView`), for tests.
     private(set) var slideSnapshotsTaken = 0
 
+    /// The app covers a slide to the resource beside with its own view (`EPUBNavigatorViewController.appCoversSlides`).
+    var appCoversSlides = false
+
     private func slideToView(at index: Int, location: PageLocation, animated: Bool) async {
         let fromOffset = scrollView.contentOffset
         let targetOffset = CGPoint(x: xOffsetForIndex(index), y: fromOffset.y)
