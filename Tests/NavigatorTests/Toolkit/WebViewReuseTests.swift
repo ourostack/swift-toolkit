@@ -120,6 +120,30 @@ class WebViewParkTests: XCTestCase {
         XCTAssertNil(view.superview, "let go, a parked view leaves the window")
     }
 
+    /// Parking never takes the view out of its window: a web view put back into one sets up its interaction, and UIKit's
+    /// focus system then looks for something to focus, which held main 27 to 87 ms on an iPad with a keyboard (gatefold
+    /// run 47852947445).
+    func testParkingKeepsTheViewInItsWindowThroughout() {
+        final class Watched: UIView {
+            var windows: [UIWindow?] = []
+            override func didMoveToWindow() {
+                super.didMoveToWindow()
+                windows.append(window)
+            }
+        }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let page = UIView(frame: window.bounds)
+        window.addSubview(page)
+        let view = Watched(frame: page.bounds)
+        page.addSubview(view)
+        view.windows = []
+        WebViewPark.park(view, from: page)
+        XCTAssertTrue(view.superview === window)
+        XCTAssertEqual(view.windows.count, 0, "parking moved the view out of its window and back")
+    }
+
     /// A view a spread has taken from the park stays where the spread put it.
     func testUnparkingATakenViewLeavesIt() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
