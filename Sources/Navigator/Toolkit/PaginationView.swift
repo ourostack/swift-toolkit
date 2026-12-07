@@ -65,6 +65,9 @@ final class PaginationView: UIView, Loggable {
     private let preloadPreviousPositionCount: Int
     private let preloadNextPositionCount: Int
 
+    /// Changes how many positions load beside the page in view (red: not yet).
+    func setPreload(previous: Int, next: Int) {}
+
     /// Queue of page index to be loaded next.
     private var loadingIndexQueue: [(index: Int, location: PageLocation)] = []
 
