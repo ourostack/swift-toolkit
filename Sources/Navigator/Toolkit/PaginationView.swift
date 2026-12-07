@@ -65,10 +65,19 @@ final class PaginationView: UIView, Loggable {
     private var preloadPreviousPositionCount: Int
     private var preloadNextPositionCount: Int
 
+    /// Whether the app asked for neighbours after the open (`setPreload`): a turn into the resource beside then keeps
+    /// the one it left as its neighbour (`setCurrentIndex`).
+    private var neighboursAskedFor = false
+
     /// Changes how many positions load beside the page in view, from now on: the neighbours now inside them load after
     /// whatever is loading, and a page view outside them is taken down. A page in view is always reported before its
-    /// neighbours load (`loadNextPage`), so neighbours asked for once the page shows never hold it.
+    /// neighbours load (`loadNextPage`), so neighbours asked for once the page shows never hold it. Asked again for
+    /// the counts it has, it does nothing.
     func setPreload(previous: Int, next: Int) {
+        guard !neighboursAskedFor || previous != preloadPreviousPositionCount || next != preloadNextPositionCount else {
+            return
+        }
+        neighboursAskedFor = previous + next > 0
         preloadPreviousPositionCount = previous
         preloadNextPositionCount = next
         guard !isEmpty else {
@@ -254,6 +263,14 @@ final class PaginationView: UIView, Loggable {
         // starting from the end of each previous resource.
         let movingBackward = (currentIndex - 1 == index)
         let location = location ?? (movingBackward ? .end : .start)
+
+        // Neighbours asked for after the open: a turn into the resource beside keeps the one it left as its neighbour,
+        // and loads none. Just across a resource's start, a turn back is the likelier next crossing, and the one ahead
+        // loaded now, during the turn, would be dropped as soon as the app asked for the one left again (Gatefold's
+        // iPad probe 47772607054).
+        if neighboursAskedFor, !isEmpty, abs(index - currentIndex) == 1, loadedViews[currentIndex] != nil {
+            (preloadPreviousPositionCount, preloadNextPositionCount) = index > currentIndex ? (1, 0) : (0, 1)
+        }
 
         currentIndex = index
 
