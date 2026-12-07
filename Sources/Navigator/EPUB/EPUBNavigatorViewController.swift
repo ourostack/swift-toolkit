@@ -416,8 +416,9 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         // Removed from its parent, the navigator is done with its publication:
         // the web view kept for its next spread goes now, not when its keep ends.
         if parent == nil {
-            if handsOnWebViewWhenRemoved, let webView = viewModel.reusableWebViews.take() {
-                WarmWebView.adopt(webView)
+            // Not handed on, it leaves the window it waited in (`WebViewPark`), and its page process with it.
+            if handsOnWebViewWhenRemoved, let webView = viewModel.reusableWebViews.take(), !WarmWebView.adopt(webView) {
+                WebViewPark.unpark(webView)
             }
             viewModel.reusableWebViews.drain()
         }
