@@ -62,11 +62,31 @@ final class PaginationView: UIView, Loggable {
 
     /// Number of positions (as in `Publication.positionList`) to preload before and after the
     /// current page.
-    private let preloadPreviousPositionCount: Int
-    private let preloadNextPositionCount: Int
+    private var preloadPreviousPositionCount: Int
+    private var preloadNextPositionCount: Int
 
-    /// Changes how many positions load beside the page in view (red: not yet).
-    func setPreload(previous: Int, next: Int) {}
+    /// Changes how many positions load beside the page in view, from now on: the neighbours now inside them load after
+    /// whatever is loading, and a page view outside them is taken down. A page in view is always reported before its
+    /// neighbours load (`loadNextPage`), so neighbours asked for once the page shows never hold it.
+    func setPreload(previous: Int, next: Int) {
+        preloadPreviousPositionCount = previous
+        preloadNextPositionCount = next
+        guard !isEmpty else {
+            return
+        }
+        let lastIndex = scheduleLoadPages(from: currentIndex, upToPositionCount: next, direction: .forward, location: .start)
+        let firstIndex = scheduleLoadPages(from: currentIndex, upToPositionCount: previous, direction: .backward, location: .end)
+        flushViews(outside: firstIndex ... lastIndex)
+        loadPages()
+    }
+
+    private func flushViews(outside kept: ClosedRange<Int>) {
+        for (i, view) in loadedViews where !kept.contains(i) {
+            view.removeFromSuperview()
+            loadedViews.removeValue(forKey: i)
+        }
+        loadingIndexQueue.removeAll { !kept.contains($0.index) }
+    }
 
     /// Queue of page index to be loaded next.
     private var loadingIndexQueue: [(index: Int, location: PageLocation)] = []
@@ -239,32 +259,30 @@ final class PaginationView: UIView, Loggable {
 
         // To make sure that the views the most likely to be visible are loaded first, we first load
         // the current one, then the next ones and to finish the previous ones.
-        scheduleLoadPage(at: index, location: location)
+        // The current one goes first, ahead of neighbours still queued from the page before.
+        loadingIndexQueue.removeAll { $0.index == index }
+        loadingIndexQueue.insert((index: index, location: location), at: 0)
         let lastIndex = scheduleLoadPages(from: index, upToPositionCount: preloadNextPositionCount, direction: .forward, location: .start)
         let firstIndex = scheduleLoadPages(from: index, upToPositionCount: preloadPreviousPositionCount, direction: .backward, location: .end)
 
-        for (i, view) in loadedViews {
-            // Flushes the views that are not needed anymore.
-            guard firstIndex ... lastIndex ~= i else {
-                view.removeFromSuperview()
-                loadedViews.removeValue(forKey: i)
-                continue
-            }
-        }
+        // Flushes the views that are not needed anymore, and the loads queued for them.
+        flushViews(outside: firstIndex ... lastIndex)
 
         loadPages()
     }
 
     private func loadPages() {
         loadPagesTask.replace { @MainActor in
-            await loadNextPage()
+            await loadNextPage(reportsAfter: true)
             delegate?.paginationViewDidUpdateViews(self)
         }
     }
 
     private var loadPagesTask: Task<Void, Never>?
 
-    private func loadNextPage() async {
+    /// Loads the queued page views in turn. `reportsAfter`: the first one, the page in view, is reported as soon as it
+    /// has loaded when neighbours are still queued behind it, so they never hold it.
+    private func loadNextPage(reportsAfter: Bool = false) async {
         guard let (index, location) = loadingIndexQueue.popFirst() else {
             return
         }
@@ -283,6 +301,9 @@ final class PaginationView: UIView, Loggable {
         }
 
         await view.go(to: location, animated: false)
+        if reportsAfter, !loadingIndexQueue.isEmpty {
+            delegate?.paginationViewDidUpdateViews(self)
+        }
         await loadNextPage()
     }
 
