@@ -98,7 +98,9 @@ enum WebViewPark {
     static func park(_ view: UIView, from page: UIView) {
         guard let window = page.window else { return }
         let frame = page.convert(page.bounds, to: window)
-        view.removeFromSuperview()
+        // Moved straight from the page to the window, it never leaves the window: a web view put back into one sets up
+        // its interaction and UIKit's focus system looks for something to focus, which held main 27 to 87 ms on an iPad
+        // with a keyboard (gatefold run 47852947445).
         view.autoresizingMask = []
         view.frame = frame
         view.alpha = 0.01
