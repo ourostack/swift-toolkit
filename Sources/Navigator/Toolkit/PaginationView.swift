@@ -413,7 +413,8 @@ final class PaginationView: UIView, Loggable {
         //
         // A view that shows nothing in its window (a navigator laid out off screen) has nothing to cover, and the
         // snapshot waits on the render server on the main thread, 393 to 1252 ms on CI's simulator.
-        let covered = showsInWindow
+        // An app that covers the slide itself (`appCoversSlides`) needs neither the snapshot nor the wait behind it.
+        let covered = showsInWindow && !appCoversSlides
         var snapshot: UIView?
         if covered {
             slideSnapshotsTaken += 1
