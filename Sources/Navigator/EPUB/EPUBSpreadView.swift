@@ -313,7 +313,10 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
         scrollView.delegate = nil
-        viewModel.reusableWebViews.give(webView)
+        // It waits in the window, so its page process stays visible for the next spread's load (`WebViewPark`).
+        let webView = webView
+        WebViewPark.park(webView, from: self)
+        viewModel.reusableWebViews.give(webView, letGo: { WebViewPark.unpark(webView) })
     }
 
     override func didMoveToSuperview() {

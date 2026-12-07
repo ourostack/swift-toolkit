@@ -30,6 +30,8 @@ final class WebViewReuse<View: AnyObject> {
 
     private let after: After
     private var kept: View?
+    /// What the giver of `kept` does with it if it is let go.
+    private var keptLetGo: (@MainActor () -> Void)?
     /// Changes with each give, take and drain, so a let-go meant for an older
     /// web view leaves a newer one.
     private var generation = 0
@@ -40,12 +42,14 @@ final class WebViewReuse<View: AnyObject> {
 
     /// Keeps `view` for the next spread, in place of any kept before. `letGo` runs if it is let go rather than taken.
     func give(_ view: View, letGo: @escaping @MainActor () -> Void = {}) {
+        letKeptGo()
         kept = view
+        keptLetGo = letGo
         generation += 1
         let given = generation
         after(Self.keep) { [weak self] in
             guard let self, generation == given else { return }
-            kept = nil
+            letKeptGo()
         }
     }
 
@@ -53,6 +57,7 @@ final class WebViewReuse<View: AnyObject> {
     func take() -> View? {
         defer {
             kept = nil
+            keptLetGo = nil
             generation += 1
         }
         return kept
@@ -60,8 +65,15 @@ final class WebViewReuse<View: AnyObject> {
 
     /// Lets go of the web view kept: memory is short, or its navigator is gone.
     func drain() {
-        kept = nil
+        letKeptGo()
         generation += 1
+    }
+
+    private func letKeptGo() {
+        let letGo = keptLetGo
+        kept = nil
+        keptLetGo = nil
+        letGo?()
     }
 
     private static func sleepThen(_ delay: TimeInterval, _ run: @escaping @MainActor () -> Void) {
@@ -73,9 +85,31 @@ final class WebViewReuse<View: AnyObject> {
 }
 
 /// Where a web view given waits for the next spread (`WebViewReuse`).
+///
+/// Taken out of the window, a web view's page process loses its visibility, and the next spread's first request waited
+/// 591 to 972 ms before reaching the server (gatefold#94). Parked, it stays in the window, as an app parks a web view
+/// made ahead (`WarmWebView`): beneath every other view, at its size so its page needs no new layout, all but
+/// transparent, never hidden (hidden, its process is no longer visible), out of reach of touches and of accessibility,
+/// where a UI test would read its old page. The next spread's `addSubview` takes it from the park, and
+/// `prepareForReuse` puts all of that back.
 @MainActor
 enum WebViewPark {
-    static func park(_ view: UIView, from page: UIView) {}
+    /// Moves `view` from `page` to the window `page` is in; out of a window, it leaves it as it is.
+    static func park(_ view: UIView, from page: UIView) {
+        guard let window = page.window else { return }
+        let frame = page.convert(page.bounds, to: window)
+        view.removeFromSuperview()
+        view.autoresizingMask = []
+        view.frame = frame
+        view.alpha = 0.01
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        window.insertSubview(view, at: 0)
+    }
 
-    static func unpark(_ view: UIView) {}
+    /// Takes `view` out of the park, if it is still there: no spread has taken it.
+    static func unpark(_ view: UIView) {
+        guard view.superview is UIWindow else { return }
+        view.removeFromSuperview()
+    }
 }
