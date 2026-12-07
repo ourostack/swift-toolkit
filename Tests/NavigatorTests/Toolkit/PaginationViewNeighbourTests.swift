@@ -87,20 +87,47 @@ import UIKit
     }
 
     @Test func thePageInViewIsReportedBeforeItsNeighbourHasLoaded() async {
-        let (window, view, pages) = pagination(holding: [2])
+        let (window, view, pages) = pagination(holding: [3])
         defer { window.isHidden = true; withExtendedLifetime(pages) {} }
         await until { !pages.reports.isEmpty }
         view.setPreload(previous: 0, next: 1)
-        await until { pages.made[2] != nil || pages.made[1]?.went == true }
+        await until { pages.made[1]?.went == true }
         pages.reports = []
-        // A turn into the next resource: it is loaded already, and its own neighbour (held) loads after it.
-        #expect(await view.goToIndex(1, location: .start, options: NavigatorGoOptions(animated: false)))
-        await until { pages.made[2] != nil && !pages.reports.isEmpty }
-        #expect(pages.reports.first == [1], "the page in view was reported before its neighbour loaded")
-        #expect(pages.made[2]?.went == false, "the neighbour is still loading")
-        pages.made[2]?.letGo()
+        // A jump: the new place loads, then its own neighbour (held).
+        #expect(await view.goToIndex(2, location: .start, options: NavigatorGoOptions(animated: false)))
+        await until { pages.made[3] != nil && !pages.reports.isEmpty }
+        #expect(pages.reports.first == [2], "the page in view was reported before its neighbour loaded")
+        #expect(pages.made[3]?.went == false, "the neighbour is still loading")
+        pages.made[3]?.letGo()
         await until { pages.reports.count > 1 }
-        #expect(pages.reports.last == [1, 2])
+        #expect(pages.reports.last == [2, 3])
+    }
+
+    /// A turn into the resource beside keeps the one it left as its neighbour, and loads none: just across a chapter's
+    /// start, a turn back is the likelier next crossing. Gatefold's iPad probe 47772607054 loaded the chapter ahead
+    /// during each turn across, then dropped it for the one left, which loaded again.
+    @Test func aTurnIntoTheResourceBesideKeepsTheOneItLeftAsItsNeighbour() async {
+        let (window, view, pages) = pagination()
+        defer { window.isHidden = true; withExtendedLifetime(pages) {} }
+        await until { !pages.reports.isEmpty }
+        view.setPreload(previous: 0, next: 1)
+        await until { pages.made[1]?.went == true }
+        let left = pages.made[0]
+        #expect(await view.goToIndex(1, location: .start, options: NavigatorGoOptions(animated: false)))
+        await until { pages.reports.count > 2 }
+        #expect(view.loadedViews.keys.sorted() == [0, 1], "the resource left stays loaded beside the page")
+        #expect(pages.made[2] == nil, "nothing ahead loaded")
+        #expect(view.loadedViews[0] === left, "the resource left was kept, not made again")
+        // Asked again for the side it already keeps, it loads nothing.
+        view.setPreload(previous: 1, next: 0)
+        await until { pages.reports.count > 3 }
+        #expect(pages.made[2] == nil && view.loadedViews[0] === left)
+        // Back across: the resource it left is kept the same way.
+        let ahead = pages.made[1]
+        #expect(await view.goToIndex(0, location: .end, options: NavigatorGoOptions(animated: false)))
+        await until { pages.reports.count > 4 }
+        #expect(view.loadedViews.keys.sorted() == [0, 1])
+        #expect(view.loadedViews[1] === ahead)
     }
 
     @Test func aJumpDropsTheNeighbourOfThePlaceItLeft() async {
