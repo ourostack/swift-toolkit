@@ -88,7 +88,9 @@ class WebViewReuseTests: XCTestCase {
         reuse.give(View(), letGo: { letGo.append("replaced") })
         reuse.give(View(), letGo: { letGo.append("taken") })
         _ = reuse.take()
-        for call in later { call.run() }
+        for call in later {
+            call.run()
+        }
         XCTAssertEqual(letGo, ["timed out", "drained", "replaced"], "a web view taken is never let go")
     }
 }
@@ -98,7 +100,7 @@ class WebViewReuseTests: XCTestCase {
 /// reaching the server (gatefold#94).
 @MainActor
 class WebViewParkTests: XCTestCase {
-    func testAParkedViewStaysInItsWindowOutOfSight() throws {
+    func testAParkedViewStaysInItsWindowOutOfSight() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
