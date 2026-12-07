@@ -66,13 +66,12 @@ import UIKit
         let (window, view, pages) = pagination(at: CGRect(x: 0, y: 0, width: 300, height: 400))
         defer { window.isHidden = true; withExtendedLifetime(pages) {} }
         view.appCoversSlides = true
-        let clock = ContinuousClock()
-        let start = clock.now
+        let start = Date()
         #expect(await view.goToIndex(1, location: .start, options: NavigatorGoOptions(animated: false)))
-        let took = clock.now - start
+        let took = Date().timeIntervalSince(start)
         #expect(view.currentIndex == 1)
         #expect(view.slideSnapshotsTaken == 0, "a slide the app covers took a snapshot")
-        #expect(took < .milliseconds(80), "a slide the app covers waited \(took)")
+        #expect(took < 0.08, "a slide the app covers waited \(Int(took * 1000)) ms")
     }
 
     @Test func aSlidePartlyOnScreenIsCoveredByASnapshot() async {
