@@ -281,6 +281,9 @@ final class PaginationView: UIView, Loggable {
         }
 
         currentIndex = index
+        for (i, view) in loadedViews {
+            view.setInView(i == index)
+        }
 
         // To make sure that the views the most likely to be visible are loaded first, we first load
         // the current one, then the next ones and to finish the previous ones.
@@ -317,6 +320,7 @@ final class PaginationView: UIView, Loggable {
             let view = delegate?.paginationView(self, pageViewAtIndex: index)
         {
             loadedViews[index] = view
+            view.setInView(index == currentIndex)
             scrollView.addSubview(view)
             setNeedsLayout()
         }

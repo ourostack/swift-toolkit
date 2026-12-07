@@ -93,11 +93,13 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     private(set) var isInView = true
 
     func setInView(_ inView: Bool) {
+        guard inView != isInView else { return }
         isInView = inView
+        refreshActivityIndicator()
     }
 
     private func refreshActivityIndicator() {
-        activityIndicatorView?.layer.speed = animatesLoadingIndicator ? 1 : 0
+        activityIndicatorView?.layer.speed = animatesLoadingIndicator && isInView ? 1 : 0
     }
 
     private(set) var isSpreadLoaded = false
