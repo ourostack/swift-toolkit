@@ -35,14 +35,47 @@ class WebViewReuseTests: XCTestCase {
         XCTAssertNil(reuse.take(), "a web view goes to one spread only")
     }
 
-    /// Only the newest web view given is kept: one page process held, never more.
-    func testOnlyTheNewestIsKept() {
+    /// A jump takes down the page and the chapter kept beside it, and makes two spreads in their place: both web views
+    /// are kept, newest first, so neither new spread waits on a cold page process (gatefold#94: the new chapter kept
+    /// beside the page, loaded in a web view of its own, reached the server 4.4 to 7.1 s after it was asked for, in
+    /// gatefold run 47864659471).
+    func testThePageAndTheChapterBesideItAreBothKept() {
         let reuse = reuse()
+        let older = View()
         let newer = View()
-        reuse.give(View())
+        reuse.give(older)
         reuse.give(newer)
         XCTAssertTrue(reuse.take() === newer)
+        XCTAssertTrue(reuse.take() === older, "the second spread made its own web view")
         XCTAssertNil(reuse.take())
+    }
+
+    /// No more than two are kept, the page's and its neighbour's: no more page processes than the spreads taken down
+    /// held. A third lets the oldest go.
+    func testNoMoreThanTwoAreKept() {
+        let reuse = reuse()
+        var letGo: [String] = []
+        reuse.give(View(), letGo: { letGo.append("oldest") })
+        let older = View()
+        let newer = View()
+        reuse.give(older, letGo: { letGo.append("older") })
+        reuse.give(newer, letGo: { letGo.append("newer") })
+        XCTAssertEqual(letGo, ["oldest"])
+        XCTAssertTrue(reuse.take() === newer)
+        XCTAssertTrue(reuse.take() === older)
+        XCTAssertNil(reuse.take())
+    }
+
+    /// Each web view kept has a keep of its own: the let-go of the first given leaves the second given after it.
+    func testEachKeptWebViewHasItsOwnKeep() throws {
+        let reuse = reuse()
+        reuse.give(View())
+        let first = try XCTUnwrap(later.last)
+        let view = View()
+        reuse.give(view)
+        first.run()
+        XCTAssertTrue(reuse.take() === view)
+        XCTAssertNil(reuse.take(), "the first given outlived its keep")
     }
 
     /// Not taken within its keep, the web view is let go, and its page process with it.
@@ -71,12 +104,13 @@ class WebViewReuseTests: XCTestCase {
     func testDrainedItHoldsNone() {
         let reuse = reuse()
         reuse.give(View())
+        reuse.give(View())
         reuse.drain()
         XCTAssertNil(reuse.take())
     }
 
     /// A web view let go, not taken, is handed back to its giver's `letGo`, once: not taken within its keep, drained,
-    /// or replaced by a newer one. The spread that gave it parks it in its window until then (`EPUBSpreadView`), so
+    /// or pushed out by newer ones. The spread that gave it parks it in its window until then (`EPUBSpreadView`), so
     /// the giver takes it out of the window.
     func testAWebViewLetGoIsHandedBackOnce() throws {
         let reuse = reuse()
@@ -85,13 +119,14 @@ class WebViewReuseTests: XCTestCase {
         try XCTUnwrap(later.last).run()
         reuse.give(View(), letGo: { letGo.append("drained") })
         reuse.drain()
-        reuse.give(View(), letGo: { letGo.append("replaced") })
+        reuse.give(View(), letGo: { letGo.append("pushed out") })
+        reuse.give(View(), letGo: { letGo.append("kept, then timed out") })
         reuse.give(View(), letGo: { letGo.append("taken") })
         _ = reuse.take()
         for call in later {
             call.run()
         }
-        XCTAssertEqual(letGo, ["timed out", "drained", "replaced"], "a web view taken is never let go")
+        XCTAssertEqual(letGo, ["timed out", "drained", "pushed out", "kept, then timed out"], "a web view taken is never let go")
     }
 }
 
