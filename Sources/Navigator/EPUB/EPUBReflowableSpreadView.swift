@@ -540,10 +540,12 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
 
     // MARK: - Progression
 
+    /// The page's reports of where it is, and whether they changed the pages when they stop.
+    private var progressionWindow = ProgressionWindow()
     /// Current progression range in the page.
-    private var progression: ClosedRange<Double>?
-    /// To check if a progression change was cancelled or not.
-    private var previousProgression: ClosedRange<Double>?
+    private var progression: ClosedRange<Double>? {
+        progressionWindow.progression
+    }
 
     /// Called by the javascript code to notify that scrolling ended.
     private func progressionDidChange(_ body: Any) {
@@ -559,10 +561,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         firstProgression = min(max(firstProgression, 0.0), 1.0)
         lastProgression = min(max(lastProgression, 0.0), 1.0)
 
-        if previousProgression == nil {
-            previousProgression = progression
-        }
-        progression = firstProgression ... lastProgression
+        progressionWindow.report(firstProgression ... lastProgression)
 
         setNeedsNotifyPagesDidChange()
     }
@@ -575,10 +574,9 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     }
 
     @objc private func notifyPagesDidChange() {
-        guard previousProgression != progression else {
+        guard progressionWindow.end() else {
             return
         }
-        previousProgression = nil
 
         scrollDidEnd()
         delegate?.spreadViewPagesDidChange(self)
