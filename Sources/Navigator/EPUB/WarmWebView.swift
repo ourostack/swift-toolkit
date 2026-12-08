@@ -31,8 +31,15 @@ public final class WarmWebView {
     /// given another.
     public static let shared = WarmWebView()
 
-    /// A keep of its own, apart from the app's (`shared`).
-    public init() {}
+    /// A keep of its own, apart from the app's (`shared`). It lets its web view go on the memory warnings and
+    /// background notifications posted to `notifications`: a test gives it a center of its own, so another test's post
+    /// to the app's doesn't empty it.
+    public init(notifications: NotificationCenter = .default) {
+        self.notifications = notifications
+    }
+
+    /// Where it hears the memory warning and the move to the background.
+    private let notifications: NotificationCenter
 
     /// The scheme every navigator's server answers (`EPUBNavigatorViewModel`).
     static let scheme = "readium"
@@ -176,7 +183,7 @@ public final class WarmWebView {
     private func letsGoWhenTheAppNeedsIt() {
         guard observers.isEmpty else { return }
         observers = [UIApplication.didReceiveMemoryWarningNotification, UIApplication.didEnterBackgroundNotification].map { name in
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+            notifications.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
                 MainActor.assumeIsolated { self?.release() }
             }
         }
