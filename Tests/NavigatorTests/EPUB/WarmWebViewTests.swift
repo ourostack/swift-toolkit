@@ -41,14 +41,14 @@ import WebKit
     }
 
     @Test func aNavigatorsFirstSpreadLoadsInTheWarmWebView() throws {
-        defer { WarmWebView.release() }
+        defer { WarmWebView.shared.release() }
         let warm = EPUBNavigatorViewController.prewarmWebView()
         let spread = try spreadView(viewModel())
         #expect(spread.webView === warm, "the first spread made its own web view")
     }
 
     @Test func itsRequestsGoToTheServerOfTheNavigatorThatTookIt() throws {
-        defer { WarmWebView.release() }
+        defer { WarmWebView.shared.release() }
         let warm = EPUBNavigatorViewController.prewarmWebView()
         let model = viewModel()
         let spread = try spreadView(model)
@@ -58,7 +58,7 @@ import WebKit
     }
 
     @Test func itTakesTheNavigatorsEditingActions() throws {
-        defer { WarmWebView.release() }
+        defer { WarmWebView.shared.release() }
         let warm = EPUBNavigatorViewController.prewarmWebView()
         let model = viewModel()
         let spread = try spreadView(model)
@@ -67,7 +67,7 @@ import WebKit
     }
 
     @Test func itGoesToOneSpreadOnly() throws {
-        defer { WarmWebView.release() }
+        defer { WarmWebView.shared.release() }
         let warm = EPUBNavigatorViewController.prewarmWebView()
         let model = viewModel()
         let first = try spreadView(model, 0)
@@ -79,7 +79,7 @@ import WebKit
 
     /// An app may have put it in its window, faint and untouchable, for a moment: the spread shows it as its own.
     @Test func theSpreadThatTakesItShowsIt() throws {
-        defer { WarmWebView.release() }
+        defer { WarmWebView.shared.release() }
         let warm = EPUBNavigatorViewController.prewarmWebView()
         let holder = UIView()
         holder.addSubview(warm)
@@ -98,19 +98,19 @@ import WebKit
     }
 
     @Test func madeAgainItIsTheSameWebView() {
-        defer { WarmWebView.release() }
+        defer { WarmWebView.shared.release() }
         #expect(EPUBNavigatorViewController.prewarmWebView() === EPUBNavigatorViewController.prewarmWebView())
     }
 
     @Test func aMemoryWarningLetsItGo() {
-        defer { WarmWebView.release() }
+        defer { WarmWebView.shared.release() }
         _ = EPUBNavigatorViewController.prewarmWebView()
         NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         #expect(!EPUBNavigatorViewController.hasWarmWebView)
     }
 
     @Test func goingToTheBackgroundLetsItGo() {
-        defer { WarmWebView.release() }
+        defer { WarmWebView.shared.release() }
         _ = EPUBNavigatorViewController.prewarmWebView()
         NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
         #expect(!EPUBNavigatorViewController.hasWarmWebView)
@@ -118,7 +118,7 @@ import WebKit
 
     /// Taken before its page is up, it says so then, once: whoever waits on it never waits for nothing.
     @Test func takenBeforeItsPageIsUpItSaysSoOnce() throws {
-        defer { WarmWebView.release() }
+        defer { WarmWebView.shared.release() }
         let ups = Ups()
         let warm = EPUBNavigatorViewController.prewarmWebView { ups.count += 1 }
         let spread = try spreadView(viewModel())
@@ -129,18 +129,18 @@ import WebKit
     }
 
     @Test func letGoBeforeItsPageIsUpItSaysSoOnce() {
-        defer { WarmWebView.release() }
+        defer { WarmWebView.shared.release() }
         let ups = Ups()
         _ = EPUBNavigatorViewController.prewarmWebView { ups.count += 1 }
-        WarmWebView.release()
-        WarmWebView.release()
+        WarmWebView.shared.release()
+        WarmWebView.shared.release()
         #expect(ups.count == 1)
     }
 
     /// The spread that takes it ignores the warm page's messages until its own load commits, as one that reuses a web
     /// view does.
     @Test func itsSpreadAwaitsItsOwnCommit() throws {
-        defer { WarmWebView.release() }
+        defer { WarmWebView.shared.release() }
         let warm = EPUBNavigatorViewController.prewarmWebView()
         let spread = try spreadView(viewModel())
         #expect(spread.webView === warm)
@@ -150,7 +150,7 @@ import WebKit
     /// A fixed-layout spread loads no resource with a navigation of its own, so it can't tell the warm page's
     /// messages from its own: it makes its own web view and leaves the warm one for the next reflowable spread.
     @Test func aFixedSpreadLeavesIt() {
-        defer { WarmWebView.release() }
+        defer { WarmWebView.shared.release() }
         let warm = EPUBNavigatorViewController.prewarmWebView()
         let spreads = EPUBSpread.makeSpreads(
             for: publication,
@@ -165,7 +165,7 @@ import WebKit
 
     /// With no warm web view, a spread makes its own, as before.
     @Test func withNoneASpreadMakesItsOwn() throws {
-        WarmWebView.release()
+        WarmWebView.shared.release()
         let model = viewModel()
         let spread = try spreadView(model)
         // Through a slot, as a web view made ahead's requests go, so it can be handed on (`WarmWebView.adopt`).

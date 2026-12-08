@@ -21,42 +21,59 @@ import WebKit
 /// can only finish once the process is through it, so its finish says the process is ready (`make(up:)`): an app that
 /// parked the web view in its window keeps it there until then.
 ///
-/// Only one is kept, and it is let go on a memory warning and when the app goes to the background.
+/// Each keep holds one, and lets it go on a memory warning and when the app goes to the background. The app has one keep
+/// (`shared`), which every navigator takes from and hands on to unless it is given its own (`EPUBNavigatorViewController
+/// .warmWebView`): tests that run beside one another each give theirs a keep of its own, so one test's navigator never
+/// takes the web view another test's closed book handed on.
 @MainActor
-enum WarmWebView {
+public final class WarmWebView {
+    /// The app's keep: the one `EPUBNavigatorViewController.prewarmWebView()` fills, and every navigator's unless it is
+    /// given another.
+    public static let shared = WarmWebView()
+
+    /// A keep of its own, apart from the app's (`shared`). It lets its web view go on the memory warnings and
+    /// background notifications posted to `notifications`: a test gives it a center of its own, so another test's post
+    /// to the app's doesn't empty it.
+    public init(notifications: NotificationCenter = .default) {
+        self.notifications = notifications
+    }
+
+    /// Where it hears the memory warning and the move to the background.
+    private let notifications: NotificationCenter
+
     /// The scheme every navigator's server answers (`EPUBNavigatorViewModel`).
     static let scheme = "readium"
 
     /// The small page it loads, answered by its scheme slot (`WebViewSchemeSlot`), never by a navigator's server.
     static let page = URL(string: "\(scheme)://warm/index.xhtml")!
 
-    private(set) static var kept: WebView?
+    private(set) var kept: WebView?
 
     /// Where the kept web view came from: made ahead (`make(up:)`) or handed on (`adopt(_:)`); nil when none is kept.
-    static var keptOrigin: EPUBNavigatorViewController.WebViewOrigin? {
+    var keptOrigin: EPUBNavigatorViewController.WebViewOrigin? {
         kept == nil ? nil : (keptIsHandedOn ? .handedOn : .madeAhead)
     }
 
-    private static var keptIsHandedOn = false
+    private var keptIsHandedOn = false
 
     /// Whether the kept web view's page is up, or it can no longer come up (failed, or its process ended).
-    private static var isUp = false
+    private var isUp = false
 
     /// Those waiting for the kept web view's page to be up.
-    private static var waiting: [@MainActor () -> Void] = []
+    private var waiting: [@MainActor () -> Void] = []
 
-    private static let watcher = WarmPageWatcher()
+    private lazy var watcher = WarmPageWatcher(keep: self)
 
     /// The web view kept, made now if none is. `up` is called once: when its page is up, failed to load or its
     /// process ended, or when it is taken or let go before that; at once if that has already happened.
-    static func make(up: @escaping @MainActor () -> Void = {}) -> WebView {
+    func make(up: @escaping @MainActor () -> Void = {}) -> WebView {
         if let kept {
             if isUp { up() } else { waiting.append(up) }
             return kept
         }
         letsGoWhenTheAppNeedsIt()
         let config = WKWebViewConfiguration()
-        config.setURLSchemeHandler(WebViewSchemeSlot(), forURLScheme: scheme)
+        config.setURLSchemeHandler(WebViewSchemeSlot(), forURLScheme: Self.scheme)
         config.mediaTypesRequiringUserActionForPlayback = .all
         if #available(iOS 18.0, *) {
             config.writingToolsBehavior = .none
@@ -70,12 +87,12 @@ enum WarmWebView {
         isUp = false
         waiting = [up]
         webView.navigationDelegate = watcher
-        webView.load(URLRequest(url: page))
+        webView.load(URLRequest(url: Self.page))
         return webView
     }
 
     /// The kept web view's page is up, or can no longer come up: each waiting caller hears it once.
-    fileprivate static func sayUp(_ webView: WKWebView) {
+    fileprivate func sayUp(_ webView: WKWebView) {
         guard webView === kept else { return }
         isUp = true
         let callers = waiting
@@ -87,9 +104,9 @@ enum WarmWebView {
 
     /// The web view kept, for a spread of the navigator whose model is `viewModel`; it goes to this caller only. Its
     /// requests then go to that navigator's server, and its menu to that navigator's editing actions.
-    static func take(for viewModel: EPUBNavigatorViewModel) -> WebView? {
-        guard let webView = kept, viewModel.server.scheme == scheme,
-              let slot = webView.configuration.urlSchemeHandler(forURLScheme: scheme) as? WebViewSchemeSlot
+    func take(for viewModel: EPUBNavigatorViewModel) -> WebView? {
+        guard let webView = kept, viewModel.server.scheme == Self.scheme,
+              let slot = webView.configuration.urlSchemeHandler(forURLScheme: Self.scheme) as? WebViewSchemeSlot
         else {
             return nil
         }
@@ -108,9 +125,9 @@ enum WarmWebView {
     /// book's, which resets the page's globals and selection. It is up once that page is. Returns whether it was kept:
     /// not when one is kept already, nor when its requests don't go through a slot.
     @discardableResult
-    static func adopt(_ webView: WebView) -> Bool {
+    func adopt(_ webView: WebView) -> Bool {
         guard kept == nil,
-              let slot = webView.configuration.urlSchemeHandler(forURLScheme: scheme) as? WebViewSchemeSlot
+              let slot = webView.configuration.urlSchemeHandler(forURLScheme: Self.scheme) as? WebViewSchemeSlot
         else {
             return false
         }
@@ -136,27 +153,38 @@ enum WarmWebView {
         isUp = false
         waiting = []
         webView.navigationDelegate = watcher
-        webView.load(URLRequest(url: page))
+        webView.load(URLRequest(url: Self.page))
         return true
     }
 
+    /// Whether a web view is kept: not yet taken by a spread, nor let go.
+    public var isKept: Bool {
+        kept != nil
+    }
+
+    /// Makes a web view ahead of any navigator and keeps it here, as `EPUBNavigatorViewController.prewarmWebView(up:)`
+    /// does in the app's keep.
+    public func prewarm(up: @escaping @MainActor () -> Void = {}) -> UIView {
+        make(up: up)
+    }
+
     /// Lets go of the web view kept.
-    static func release() {
+    public func release() {
         if let kept {
             sayUp(kept)
         }
         kept = nil
     }
 
-    private static var observers: [NSObjectProtocol] = []
+    private var observers: [NSObjectProtocol] = []
 
     /// Once: a memory warning, or the app going to the background, lets go of the web view kept, and its page process
     /// with it.
-    private static func letsGoWhenTheAppNeedsIt() {
+    private func letsGoWhenTheAppNeedsIt() {
         guard observers.isEmpty else { return }
         observers = [UIApplication.didReceiveMemoryWarningNotification, UIApplication.didEnterBackgroundNotification].map { name in
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
-                MainActor.assumeIsolated { release() }
+            notifications.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { self?.release() }
             }
         }
     }
@@ -203,22 +231,28 @@ final class WebViewSchemeSlot: NSObject, WKURLSchemeHandler {
     }
 }
 
-/// Tells `WarmWebView` when the kept web view's page is up, failed, or its process ended.
+/// Tells its keep (`WarmWebView`) when the kept web view's page is up, failed, or its process ended.
 @MainActor
 private final class WarmPageWatcher: NSObject, WKNavigationDelegate {
+    private weak var keep: WarmWebView?
+
+    init(keep: WarmWebView) {
+        self.keep = keep
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        WarmWebView.sayUp(webView)
+        keep?.sayUp(webView)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
-        WarmWebView.sayUp(webView)
+        keep?.sayUp(webView)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-        WarmWebView.sayUp(webView)
+        keep?.sayUp(webView)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        WarmWebView.sayUp(webView)
+        keep?.sayUp(webView)
     }
 }
