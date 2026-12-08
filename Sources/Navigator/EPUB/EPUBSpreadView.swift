@@ -179,6 +179,10 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         slot.server = viewModel.server
         config.setURLSchemeHandler(slot, forURLScheme: viewModel.server.scheme)
         config.mediaTypesRequiringUserActionForPlayback = .all
+        // A book served by this navigator's scheme loads only its own pages in place (`navigationDecision`), so WebKit's
+        // Safe Browsing check guards nothing there, and every navigation waited on it: a median 83 ms, up to 1.4 s as a
+        // book opened (Gatefold's probe run 48086690740). A book whose pages come from the web keeps it.
+        config.preferences.isFraudulentWebsiteWarningEnabled = viewModel.publication.baseURL != nil
 
         // Disable the Apple Intelligence Writing tools in the web views.
         // See https://github.com/readium/swift-toolkit/issues/509#issuecomment-2577780749
@@ -868,22 +872,58 @@ extension EPUBSpreadView: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        var policy: WKNavigationActionPolicy = .allow
-
-        if navigationAction.navigationType == .linkActivated {
-            if let url = navigationAction.request.url {
-                // Check if url is internal or external
-                if let relativeURL = viewModel.publicationBaseURL.relativize(url) {
-                    delegate?.spreadView(self, didTapOnInternalLink: relativeURL.string, clickEvent: lastClick)
-                } else {
-                    delegate?.spreadView(self, didTapOnExternalURL: url)
-                }
-
-                policy = .cancel
-            }
+        let decision = Self.navigationDecision(
+            for: navigationAction.request.url,
+            tapped: navigationAction.navigationType == .linkActivated,
+            base: viewModel.publicationBaseURL,
+            localScheme: viewModel.server.scheme,
+            bookIsLocal: viewModel.publication.baseURL == nil
+        )
+        switch decision {
+        case .load:
+            decisionHandler(.allow)
+        case .cancel:
+            log(.info, "a navigation away from the book's own pages was turned away (main frame \(navigationAction.targetFrame?.isMainFrame ?? true))")
+            decisionHandler(.cancel)
+        case let .internalLink(href):
+            delegate?.spreadView(self, didTapOnInternalLink: href, clickEvent: lastClick)
+            decisionHandler(.cancel)
+        case let .externalLink(url):
+            delegate?.spreadView(self, didTapOnExternalURL: url)
+            decisionHandler(.cancel)
         }
+    }
 
-        decisionHandler(policy)
+    enum NavigationDecision: Equatable {
+        /// Loaded in place: one of the book's own pages or frames.
+        case load
+        /// Turned away: a page or frame the book's own script sent away from the book.
+        case cancel
+        /// A tapped link to another place in the book, for the navigator.
+        case internalLink(String)
+        /// A tapped link out of the book, for the app (`NavigatorDelegate.navigator(_:presentExternalURL:)`).
+        case externalLink(URL)
+    }
+
+    /// What a spread does with a navigation to `url`. A tapped link never loads in place: within the book it goes to the
+    /// navigator, out of it to the app. A book served by the navigator's own scheme (`bookIsLocal`) loads nothing else
+    /// in place but that scheme's pages and the page's own `about:`, `data:` and `blob:` frames, so no web page ever
+    /// loads in its web views (whose Safe Browsing check is off, `makeWebView`). A book whose pages come from the web
+    /// loads the rest as before.
+    static func navigationDecision(for url: URL?, tapped: Bool, base: any AbsoluteURL, localScheme: String, bookIsLocal: Bool) -> NavigationDecision {
+        if tapped, let url {
+            if let relative = base.relativize(url) {
+                return .internalLink(relative.string)
+            }
+            return .externalLink(url)
+        }
+        guard bookIsLocal else {
+            return .load
+        }
+        guard let scheme = url?.scheme?.lowercased() else {
+            return .cancel
+        }
+        return [localScheme.lowercased(), "about", "data", "blob"].contains(scheme) ? .load : .cancel
     }
 
     /// WebKit ended the page's web content process: the spread says so (`SpreadLoadEvent.terminated`), then the

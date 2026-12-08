@@ -75,6 +75,9 @@ public final class WarmWebView {
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(WebViewSchemeSlot(), forURLScheme: Self.scheme)
         config.mediaTypesRequiringUserActionForPlayback = .all
+        // Only a book served by a navigator's own scheme takes it (`take(for:)`), and such a book loads only its own
+        // pages in place, so it skips Safe Browsing as that book's own web views do (`EPUBSpreadView.makeWebView`).
+        config.preferences.isFraudulentWebsiteWarningEnabled = false
         if #available(iOS 18.0, *) {
             config.writingToolsBehavior = .none
         }
@@ -105,7 +108,7 @@ public final class WarmWebView {
     /// The web view kept, for a spread of the navigator whose model is `viewModel`; it goes to this caller only. Its
     /// requests then go to that navigator's server, and its menu to that navigator's editing actions.
     func take(for viewModel: EPUBNavigatorViewModel) -> WebView? {
-        guard let webView = kept, viewModel.server.scheme == Self.scheme,
+        guard let webView = kept, viewModel.server.scheme == Self.scheme, viewModel.publication.baseURL == nil,
               let slot = webView.configuration.urlSchemeHandler(forURLScheme: Self.scheme) as? WebViewSchemeSlot
         else {
             return nil
