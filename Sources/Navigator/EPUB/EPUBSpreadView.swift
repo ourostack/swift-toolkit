@@ -86,8 +86,20 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         didSet { refreshActivityIndicator() }
     }
 
+    /// Whether this spread is the one in view, not one loaded beside it (`PageView.setInView`). Beside it, off screen,
+    /// its spinner is paused the same way, for as long as it loads: the chapter an app keeps loaded beside the page
+    /// turned its spinner unseen for the whole of its load, 7.5 s on Gatefold's CI (main run 47898273044). It turns if
+    /// the spread comes into view still loading.
+    private(set) var isInView = true
+
+    func setInView(_ inView: Bool) {
+        guard inView != isInView else { return }
+        isInView = inView
+        refreshActivityIndicator()
+    }
+
     private func refreshActivityIndicator() {
-        activityIndicatorView?.layer.speed = animatesLoadingIndicator ? 1 : 0
+        activityIndicatorView?.layer.speed = animatesLoadingIndicator && isInView ? 1 : 0
     }
 
     private(set) var isSpreadLoaded = false
