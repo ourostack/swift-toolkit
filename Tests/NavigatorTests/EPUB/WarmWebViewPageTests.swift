@@ -22,11 +22,11 @@ final class WarmWebViewPageTests: XCTestCase {
     override func setUp() {
         super.setUp()
         WebKitWarmth.warm()
-        WarmWebView.release()
+        WarmWebView.shared.release()
     }
 
     override func tearDown() {
-        WarmWebView.release()
+        WarmWebView.shared.release()
         super.tearDown()
     }
 

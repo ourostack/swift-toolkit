@@ -26,11 +26,11 @@ final class HandedOnWebViewPageTests: XCTestCase {
     override func setUp() {
         super.setUp()
         WebKitWarmth.warm()
-        WarmWebView.release()
+        WarmWebView.shared.release()
     }
 
     override func tearDown() {
-        WarmWebView.release()
+        WarmWebView.shared.release()
         super.tearDown()
     }
 
@@ -79,7 +79,7 @@ final class HandedOnWebViewPageTests: XCTestCase {
             "the closed book's page didn't set its marker, handler and selection"
         )
 
-        XCTAssertTrue(WarmWebView.adopt(webView), "the closed book's web view wasn't kept")
+        XCTAssertTrue(WarmWebView.shared.adopt(webView), "the closed book's web view wasn't kept")
         // In a window, so its page process isn't suspended while the warm page loads.
         window.addSubview(webView)
         wait(120) { webView.url == WarmWebView.page && !webView.isLoading }
@@ -87,7 +87,7 @@ final class HandedOnWebViewPageTests: XCTestCase {
         XCTAssertEqual(run(check, in: webView), "undefined|undefined||", "the warm page sees the closed book's")
 
         let nextModel = EPUBNavigatorViewModel(publication: publication, readingOrder: publication.readingOrder, config: .init())
-        let taken = try XCTUnwrap(WarmWebView.take(for: nextModel), "the next book couldn't take it")
+        let taken = try XCTUnwrap(WarmWebView.shared.take(for: nextModel), "the next book couldn't take it")
         XCTAssertTrue(taken === webView)
         load("<html><body></body></html>", at: "readium://next-book/", in: webView)
         XCTAssertEqual(run(check, in: webView), "undefined|undefined||", "the next book's page sees the closed book's")

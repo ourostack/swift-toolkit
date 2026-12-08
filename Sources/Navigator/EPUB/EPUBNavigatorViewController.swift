@@ -417,7 +417,7 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         // the web view kept for its next spread goes now, not when its keep ends.
         if parent == nil {
             // Not handed on, it leaves the window it waited in (`WebViewPark`), and its page process with it.
-            if handsOnWebViewWhenRemoved, let webView = viewModel.reusableWebViews.take(), !WarmWebView.adopt(webView) {
+            if handsOnWebViewWhenRemoved, let webView = viewModel.reusableWebViews.take(), !viewModel.warmWebView.adopt(webView) {
                 WebViewPark.unpark(webView)
             }
             viewModel.reusableWebViews.drain()
@@ -719,7 +719,7 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     /// before that. An app that put it in a window keeps it there until then: a page process whose web view is in no
     /// window is suspended.
     public static func prewarmWebView(up: @escaping @MainActor () -> Void = {}) -> UIView {
-        WarmWebView.make(up: up)
+        WarmWebView.shared.make(up: up)
     }
 
     /// Removed from its parent (the book closed), the navigator hands the web view its last spread let go to the next
@@ -749,7 +749,15 @@ open class EPUBNavigatorViewController: InputObservableViewController,
 
     /// Whether a web view made ahead (`prewarmWebView()`) is kept: not yet taken by a spread, nor let go.
     public static var hasWarmWebView: Bool {
-        WarmWebView.kept != nil
+        WarmWebView.shared.isKept
+    }
+
+    /// The keep this navigator's first spread takes a web view from, and hands its last one on to
+    /// (`handsOnWebViewWhenRemoved`): the app's (`WarmWebView.shared`) unless given another. Set it before the navigator's
+    /// view loads.
+    public var warmWebView: WarmWebView {
+        get { viewModel.warmWebView }
+        set { viewModel.warmWebView = newValue }
     }
 
     /// For tests: called with each reflowable spread's navigator, its first resource `href` and the place it is about to

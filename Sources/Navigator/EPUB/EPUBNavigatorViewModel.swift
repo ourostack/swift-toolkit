@@ -43,6 +43,10 @@ enum EPUBScriptScope {
     /// Where the navigator's first spread's web view came from (`EPUBNavigatorViewController.firstSpreadWebView`).
     var firstSpreadWebView: EPUBNavigatorViewController.WebViewOrigin?
 
+    /// The keep the first spread takes a web view from, and the navigator hands its last one on to
+    /// (`EPUBNavigatorViewController.warmWebView`).
+    var warmWebView: WarmWebView = .shared
+
     /// Format sniffer used to infer the media type of resources served with
     /// the `server`.
     let formatSniffer: FormatSniffer

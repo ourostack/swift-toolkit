@@ -126,8 +126,8 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         // spread that loads with a navigation of its own takes it, and waits for that load's commit as a reused one
         // does.
         let reused = Self.reusesWebView ? viewModel.reusableWebViews.take() : nil
-        let warmOrigin = WarmWebView.keptOrigin
-        let warm = reused == nil && Self.reusesWebView ? WarmWebView.take(for: viewModel) : nil
+        let warmOrigin = viewModel.warmWebView.keptOrigin
+        let warm = reused == nil && Self.reusesWebView ? viewModel.warmWebView.take(for: viewModel) : nil
         webView = (reused ?? warm).map(Self.prepareForReuse) ?? Self.makeWebView(viewModel: viewModel)
         awaitsOwnCommit = reused != nil || warm != nil
         if viewModel.firstSpreadWebView == nil {
