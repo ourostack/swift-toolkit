@@ -21,8 +21,10 @@ import WebKit
         )
     )
 
-    private func viewModel() -> EPUBNavigatorViewModel {
-        EPUBNavigatorViewModel(publication: publication, readingOrder: publication.readingOrder, config: .init())
+    private func viewModel(keep: WarmWebView? = nil) -> EPUBNavigatorViewModel {
+        let model = EPUBNavigatorViewModel(publication: publication, readingOrder: publication.readingOrder, config: .init())
+        if let keep { model.warmWebView = keep }
+        return model
     }
 
     private func spreadView(_ viewModel: EPUBNavigatorViewModel, _ index: Int = 0) throws -> EPUBSpreadView {
@@ -38,9 +40,11 @@ import WebKit
     /// A navigator in a parent, one of whose spreads has been on screen and was taken down, as a closing book's are when
     /// its pagination view leaves; then `beforeRemoval` runs and the navigator is removed from its parent. Returns the web
     /// view that spread had.
-    private func closeABook(handingOn: Bool, in window: UIWindow? = nil, beforeRemoval: () -> Void = {}) throws -> WebView {
+    private func closeABook(handingOn: Bool, in window: UIWindow? = nil, keep: WarmWebView? = nil,
+                            beforeRemoval: () -> Void = {}) throws -> WebView {
         let parent = UIViewController()
         let navigator = try EPUBNavigatorViewController(publication: publication, initialLocation: nil)
+        if let keep { navigator.warmWebView = keep }
         parent.addChild(navigator)
         navigator.didMove(toParent: parent)
         navigator.handsOnWebViewWhenRemoved = handingOn
@@ -115,6 +119,33 @@ import WebKit
         defer { window.isHidden = true }
         let closed = try closeABook(handingOn: true, in: window) { _ = EPUBNavigatorViewController.prewarmWebView() }
         #expect(closed.superview == nil, "the closed book's web view still waits in \(String(describing: closed.superview))")
+    }
+
+    /// A navigator given a keep of its own (`EPUBNavigatorViewController.warmWebView`) hands its closed book's web view on
+    /// into that keep, never the app's: a navigator on the app's keep makes its own web view, and only one on that keep
+    /// takes it. So tests running beside one another each with a keep of their own never take each other's.
+    @Test func aNavigatorWithAKeepOfItsOwnHandsOnIntoItAlone() throws {
+        let keep = WarmWebView()
+        defer { keep.release() }
+        let appKeptBefore = EPUBNavigatorViewController.hasWarmWebView
+        let closed = try closeABook(handingOn: true, keep: keep)
+        #expect(keep.isKept, "the navigator's own keep kept no web view")
+        #expect(EPUBNavigatorViewController.hasWarmWebView == appKeptBefore, "the closed book's web view went to the app's keep")
+        let onTheAppsKeep = try spreadView(viewModel())
+        #expect(onTheAppsKeep.webView !== closed, "a navigator on the app's keep took the web view of another keep")
+        let onItsKeep = try spreadView(viewModel(keep: keep))
+        #expect(onItsKeep.webView === closed, "the next navigator on the same keep made its own web view")
+        #expect(!keep.isKept)
+    }
+
+    /// A keep of its own lets its web view go on a memory warning too.
+    @Test func aMemoryWarningLetsAKeepOfItsOwnGo() throws {
+        let keep = WarmWebView()
+        defer { keep.release() }
+        _ = try closeABook(handingOn: true, keep: keep)
+        #expect(keep.isKept)
+        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        #expect(!keep.isKept, "a memory warning left the keep's web view kept")
     }
 
     @Test func aMemoryWarningLetsItGo() throws {
