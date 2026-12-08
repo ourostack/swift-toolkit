@@ -868,22 +868,43 @@ extension EPUBSpreadView: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        var policy: WKNavigationActionPolicy = .allow
-
-        if navigationAction.navigationType == .linkActivated {
-            if let url = navigationAction.request.url {
-                // Check if url is internal or external
-                if let relativeURL = viewModel.publicationBaseURL.relativize(url) {
-                    delegate?.spreadView(self, didTapOnInternalLink: relativeURL.string, clickEvent: lastClick)
-                } else {
-                    delegate?.spreadView(self, didTapOnExternalURL: url)
-                }
-
-                policy = .cancel
-            }
+        let decision = Self.navigationDecision(
+            for: navigationAction.request.url,
+            tapped: navigationAction.navigationType == .linkActivated,
+            base: viewModel.publicationBaseURL,
+            localScheme: viewModel.server.scheme,
+            bookIsLocal: viewModel.publication.baseURL == nil
+        )
+        switch decision {
+        case .load:
+            decisionHandler(.allow)
+        case .cancel:
+            decisionHandler(.cancel)
+        case let .internalLink(href):
+            delegate?.spreadView(self, didTapOnInternalLink: href, clickEvent: lastClick)
+            decisionHandler(.cancel)
+        case let .externalLink(url):
+            delegate?.spreadView(self, didTapOnExternalURL: url)
+            decisionHandler(.cancel)
         }
+    }
 
-        decisionHandler(policy)
+    enum NavigationDecision: Equatable {
+        case load
+        case cancel
+        case internalLink(String)
+        case externalLink(URL)
+    }
+
+    /// What a spread does with a navigation to `url`: a tapped link goes to the navigator or the app, and the rest loads.
+    static func navigationDecision(for url: URL?, tapped: Bool, base: any AbsoluteURL, localScheme: String, bookIsLocal: Bool) -> NavigationDecision {
+        if tapped, let url {
+            if let relative = base.relativize(url) {
+                return .internalLink(relative.string)
+            }
+            return .externalLink(url)
+        }
+        return .load
     }
 
     /// WebKit ended the page's web content process: the spread says so (`SpreadLoadEvent.terminated`), then the
