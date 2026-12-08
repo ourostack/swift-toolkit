@@ -149,6 +149,21 @@ import WebKit
         #expect(!keep.isKept, "a memory warning left the keep's web view kept")
     }
 
+    /// A keep given a notification center of its own hears only what is posted there: a test that posts the app's
+    /// memory warning doesn't empty the keep of a test running beside it.
+    @Test func aKeepOnACenterOfItsOwnHearsOnlyThatCenter() throws {
+        let center = NotificationCenter()
+        let keep = WarmWebView(notifications: center)
+        defer { keep.release() }
+        _ = try closeABook(handingOn: true, keep: keep)
+        #expect(keep.isKept)
+        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        #expect(keep.isKept, "the app's notifications reached a keep on a center of its own")
+        center.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        #expect(!keep.isKept, "a memory warning on its own center left the keep's web view kept")
+    }
+
     @Test func aMemoryWarningLetsItGo() throws {
         WarmWebView.shared.release()
         defer { WarmWebView.shared.release() }
