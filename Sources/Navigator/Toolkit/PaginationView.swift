@@ -200,7 +200,12 @@ final class PaginationView: UIView, Loggable {
         scrollView.contentSize = CGSize(width: size.width * CGFloat(pageCount), height: size.height)
 
         for (index, view) in loadedViews {
-            view.frame = CGRect(origin: CGPoint(x: xOffsetForIndex(index), y: 0), size: size)
+            // Probe only (gatefold#94): a neighbour laid over the page in view, on top of it or under it.
+            let here = index != currentIndex && (KeptChapterProbe.arm == .inView || KeptChapterProbe.arm == .covered)
+            view.frame = CGRect(origin: CGPoint(x: xOffsetForIndex(here ? currentIndex : index), y: 0), size: size)
+            if here {
+                if KeptChapterProbe.arm == .inView { scrollView.bringSubviewToFront(view) } else { scrollView.sendSubviewToBack(view) }
+            }
         }
 
         if !isAnimatingContentOffset {
@@ -562,4 +567,18 @@ extension PaginationView: UIScrollViewDelegate {
         let newIndex = Int(round(currentOffset / scrollView.frame.width))
         setCurrentIndex(newIndex)
     }
+}
+
+/// Probe only (gatefold#94): where a spread loaded beside the one in view sits while it loads.
+public enum KeptChapterProbe: String, Sendable {
+    /// Beside the page, off screen, as always.
+    case offScreen
+    /// Over the page in view, drawn on top of it.
+    case inView
+    /// Under the page in view, in the window and covered by it.
+    case covered
+    /// Beside the page, as always, but its load is sent only once its web view is in a window.
+    case loadInWindow
+
+    @MainActor public static var arm: KeptChapterProbe = .offScreen
 }

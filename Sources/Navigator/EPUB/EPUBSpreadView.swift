@@ -152,6 +152,20 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         NotificationCenter.default.addObserver(self, selector: #selector(voiceOverStatusDidChange), name: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil)
 
         updateActivityIndicator()
+        if KeptChapterProbe.arm == .loadInWindow {
+            log(.info, "probe: spread \(loadID) holds its load until it is in a window")
+        } else {
+            loadSpread()
+        }
+    }
+
+    private var probeLoadSent = false
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        log(.info, "probe: spread \(loadID) \(window == nil ? "left" : "is in") a window")
+        guard KeptChapterProbe.arm == .loadInWindow, window != nil, !probeLoadSent else { return }
+        probeLoadSent = true
         loadSpread()
     }
 
