@@ -93,4 +93,22 @@ final class HandedOnWebViewPageTests: XCTestCase {
         XCTAssertEqual(run(check, in: webView), "undefined|undefined||", "the next book's page sees the closed book's")
         webView.removeFromSuperview()
     }
+
+    /// A page let go lays out nothing on its way to the next spread: laid out again at each size its web view passed
+    /// through, a long chapter in columns held that spread's request 1.6 s (gatefold#1156).
+    func testAPageLetGoLaysOutNothing() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let model = EPUBNavigatorViewModel(publication: publication, readingOrder: publication.readingOrder, config: .init())
+        let spreads = EPUBSpread.makeSpreads(for: publication, readingOrder: publication.readingOrder, readingProgression: .ltr, spread: false)
+        let spread = EPUBReflowableSpreadView(viewModel: model, spread: spreads[0], scripts: [], animatedLoad: false)
+        spread.frame = window.bounds
+        window.addSubview(spread)
+        load("<html><body><p>Words</p></body></html>", at: "readium://book/", in: spread.webView)
+        XCTAssertEqual(run("String(document.body.getClientRects().length)", in: spread.webView), "1")
+        spread.removeFromSuperview()
+        XCTAssertEqual(run("String(document.body.getClientRects().length)", in: spread.webView), "0", "the page let go is still laid out")
+        model.reusableWebViews.drain()
+    }
 }

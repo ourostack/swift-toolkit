@@ -34,7 +34,7 @@ protocol PageView {
     func go(to location: PageLocation, animated: Bool) async
 
     /// Whether this page is the one in view (`PaginationView.currentIndex`) or one loaded beside it, told as it is
-    /// laid out and each time the page in view changes. A page beside it is off screen: nothing in it should move.
+    /// laid out and each time the page in view changes. A page beside it is out of sight: nothing in it should move.
     func setInView(_ inView: Bool)
 }
 
@@ -199,12 +199,33 @@ final class PaginationView: UIView, Loggable {
         let size = scrollView.bounds.size
         scrollView.contentSize = CGSize(width: size.width * CGFloat(pageCount), height: size.height)
 
-        for (index, view) in loadedViews {
-            view.frame = CGRect(origin: CGPoint(x: xOffsetForIndex(index), y: 0), size: size)
-        }
+        placeViews()
 
         if !isAnimatingContentOffset {
             scrollView.contentOffset.x = xOffsetForIndex(currentIndex)
+        }
+    }
+
+    /// Whether a neighbour waits beneath the page in view (`EPUBNavigatorViewController.neighboursWaitBeneath`).
+    var neighboursWaitBeneath = false {
+        didSet {
+            if neighboursWaitBeneath != oldValue { setNeedsLayout() }
+        }
+    }
+
+    /// Each page view at its index, side by side; with `neighboursWaitBeneath`, the neighbours beneath the page in view,
+    /// all but transparent, as in `WebViewPark`, and out of reach of accessibility.
+    private func placeViews() {
+        for (index, view) in loadedViews {
+            let beneath = neighboursWaitBeneath && index != currentIndex
+            view.frame = CGRect(origin: CGPoint(x: xOffsetForIndex(beneath ? currentIndex : index), y: 0), size: scrollView.bounds.size)
+            view.alpha = beneath ? 0.01 : 1
+            view.accessibilityElementsHidden = beneath
+            // The flag alone doesn't reach a web view's page, whose elements come from its own process (gatefold#357).
+            view.accessibilityElements = beneath ? [] : nil
+            if beneath {
+                scrollView.sendSubviewToBack(view)
+            }
         }
     }
 
@@ -284,6 +305,7 @@ final class PaginationView: UIView, Loggable {
         for (i, view) in loadedViews {
             view.setInView(i == index)
         }
+        placeViews()
 
         // To make sure that the views the most likely to be visible are loaded first, we first load
         // the current one, then the next ones and to finish the previous ones.
