@@ -96,7 +96,7 @@ final class HandedOnWebViewPageTests: XCTestCase {
 
     /// A page let go lays out nothing on its way to the next spread: laid out again at each size its web view passed
     /// through, a long chapter in columns held that spread's request 1.6 s (gatefold#1156).
-    func testAPageLetGoLaysOutNothing() throws {
+    func testAPageLetGoLaysOutNothing() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
         window.isHidden = false
         defer { window.isHidden = true }
