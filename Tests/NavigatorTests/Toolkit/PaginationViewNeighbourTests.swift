@@ -184,19 +184,20 @@ import UIKit
     /// was first drawn by the turn that showed it (gatefold#1173).
     @Test func aNeighbourWaitsBeneathThePageWhenAsked() async throws {
         let (window, view, pages) = pagination()
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; withExtendedLifetime(pages) {} }
+        await until { !pages.reports.isEmpty }
         view.neighboursWaitBeneath = true
         view.setPreload(previous: 0, next: 1)
-        while pages.made[1]?.went != true { await Task.yield() }
+        await until { pages.made[1]?.went == true }
         view.layoutIfNeeded()
         let page = try #require(pages.made[0]), neighbour = try #require(pages.made[1])
         let scroll = try #require(page.superview as? UIScrollView)
         #expect(neighbour.frame == page.frame && scroll.bounds.contains(neighbour.frame))
-        #expect(neighbour.alpha < 0.02 && neighbour.accessibilityElementsHidden)
+        #expect(neighbour.alpha < 0.02 && neighbour.accessibilityElementsHidden && neighbour.accessibilityElements?.isEmpty == true)
         #expect(scroll.subviews.firstIndex(of: neighbour)! < scroll.subviews.firstIndex(of: page)!)
 
         _ = await view.goToIndex(1, location: .start, options: .init(animated: false))
-        #expect(scroll.bounds.contains(neighbour.frame) && neighbour.alpha == 1 && !neighbour.accessibilityElementsHidden)
+        #expect(scroll.bounds.contains(neighbour.frame) && neighbour.alpha == 1 && !neighbour.accessibilityElementsHidden && neighbour.accessibilityElements == nil)
         #expect(page.frame == neighbour.frame && page.alpha < 0.02 && page.accessibilityElementsHidden)
     }
 }

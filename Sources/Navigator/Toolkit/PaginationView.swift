@@ -34,7 +34,7 @@ protocol PageView {
     func go(to location: PageLocation, animated: Bool) async
 
     /// Whether this page is the one in view (`PaginationView.currentIndex`) or one loaded beside it, told as it is
-    /// laid out and each time the page in view changes. A page beside it is off screen: nothing in it should move.
+    /// laid out and each time the page in view changes. A page beside it is out of sight: nothing in it should move.
     func setInView(_ inView: Bool)
 }
 
@@ -221,6 +221,8 @@ final class PaginationView: UIView, Loggable {
             view.frame = CGRect(origin: CGPoint(x: xOffsetForIndex(beneath ? currentIndex : index), y: 0), size: scrollView.bounds.size)
             view.alpha = beneath ? 0.01 : 1
             view.accessibilityElementsHidden = beneath
+            // The flag alone doesn't reach a web view's page, whose elements come from its own process (gatefold#357).
+            view.accessibilityElements = beneath ? [] : nil
             if beneath {
                 scrollView.sendSubviewToBack(view)
             }
