@@ -182,10 +182,10 @@ import UIKit
 
     /// WebKit draws only the part of a web view inside its enclosing scroll view's bounds: a neighbour kept to the side
     /// was first drawn by the turn that showed it (gatefold#1173).
-    @Test func aNeighbourWaitsBeneathThePageWhenTheAppCoversSlides() async throws {
+    @Test func aNeighbourWaitsBeneathThePageWhenAsked() async throws {
         let (window, view, pages) = pagination()
         defer { window.isHidden = true }
-        view.appCoversSlides = true
+        view.neighboursWaitBeneath = true
         view.setPreload(previous: 0, next: 1)
         while pages.made[1]?.went != true { await Task.yield() }
         view.layoutIfNeeded()

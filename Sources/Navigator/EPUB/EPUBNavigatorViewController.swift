@@ -617,6 +617,14 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         didSet { paginationView?.appCoversSlides = appCoversSlides }
     }
 
+    /// Whether the resources loaded beside the one in view wait beneath it instead of to its side. WebKit draws only the
+    /// part of a web view inside its enclosing scroll view's bounds, so one kept to the side is first drawn by the move
+    /// that shows it (gatefold#1173). Off by default: only for an app whose reader never sees a neighbour slide in, by a
+    /// finger or an animated move.
+    public var neighboursWaitBeneath = false {
+        didSet { paginationView?.neighboursWaitBeneath = neighboursWaitBeneath }
+    }
+
     private func makePaginationView(hasPositions: Bool) -> PaginationView {
         let view = PaginationView(
             frame: .zero,
@@ -627,6 +635,7 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         view.delegate = self
         view.backgroundColor = .clear
         view.appCoversSlides = appCoversSlides
+        view.neighboursWaitBeneath = neighboursWaitBeneath
         return view
     }
 

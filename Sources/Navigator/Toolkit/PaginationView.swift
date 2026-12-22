@@ -206,14 +206,18 @@ final class PaginationView: UIView, Loggable {
         }
     }
 
-    /// Each page view at its index, side by side. When the app covers the slides itself (`appCoversSlides`), nobody sees
-    /// a neighbour slide in, so it waits beneath the page in view instead: WebKit draws only the part of a web view
-    /// inside its enclosing scroll view's bounds, so a neighbour kept to the side was first drawn by the turn that
-    /// showed it (gatefold#1173). Beneath, it is all but transparent, as in `WebViewPark`, and out of reach of
-    /// accessibility.
+    /// Whether a neighbour waits beneath the page in view (`EPUBNavigatorViewController.neighboursWaitBeneath`).
+    var neighboursWaitBeneath = false {
+        didSet {
+            if neighboursWaitBeneath != oldValue { setNeedsLayout() }
+        }
+    }
+
+    /// Each page view at its index, side by side; with `neighboursWaitBeneath`, the neighbours beneath the page in view,
+    /// all but transparent, as in `WebViewPark`, and out of reach of accessibility.
     private func placeViews() {
         for (index, view) in loadedViews {
-            let beneath = appCoversSlides && index != currentIndex
+            let beneath = neighboursWaitBeneath && index != currentIndex
             view.frame = CGRect(origin: CGPoint(x: xOffsetForIndex(beneath ? currentIndex : index), y: 0), size: scrollView.bounds.size)
             view.alpha = beneath ? 0.01 : 1
             view.accessibilityElementsHidden = beneath
@@ -425,9 +429,7 @@ final class PaginationView: UIView, Loggable {
     private(set) var slideSnapshotsTaken = 0
 
     /// The app covers a slide to the resource beside with its own view (`EPUBNavigatorViewController.appCoversSlides`).
-    var appCoversSlides = false {
-        didSet { setNeedsLayout() }
-    }
+    var appCoversSlides = false
 
     private func slideToView(at index: Int, location: PageLocation, animated: Bool) async {
         let fromOffset = scrollView.contentOffset
