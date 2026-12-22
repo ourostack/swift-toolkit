@@ -199,12 +199,27 @@ final class PaginationView: UIView, Loggable {
         let size = scrollView.bounds.size
         scrollView.contentSize = CGSize(width: size.width * CGFloat(pageCount), height: size.height)
 
-        for (index, view) in loadedViews {
-            view.frame = CGRect(origin: CGPoint(x: xOffsetForIndex(index), y: 0), size: size)
-        }
+        placeViews()
 
         if !isAnimatingContentOffset {
             scrollView.contentOffset.x = xOffsetForIndex(currentIndex)
+        }
+    }
+
+    /// Each page view at its index, side by side. When the app covers the slides itself (`appCoversSlides`), nobody sees
+    /// a neighbour slide in, so it waits beneath the page in view instead: WebKit draws only the part of a web view
+    /// inside its enclosing scroll view's bounds, so a neighbour kept to the side was first drawn by the turn that
+    /// showed it (gatefold#1173). Beneath, it is all but transparent, as in `WebViewPark`, and out of reach of
+    /// accessibility.
+    private func placeViews() {
+        for (index, view) in loadedViews {
+            let beneath = appCoversSlides && index != currentIndex
+            view.frame = CGRect(origin: CGPoint(x: xOffsetForIndex(beneath ? currentIndex : index), y: 0), size: scrollView.bounds.size)
+            view.alpha = beneath ? 0.01 : 1
+            view.accessibilityElementsHidden = beneath
+            if beneath {
+                scrollView.sendSubviewToBack(view)
+            }
         }
     }
 
@@ -284,6 +299,7 @@ final class PaginationView: UIView, Loggable {
         for (i, view) in loadedViews {
             view.setInView(i == index)
         }
+        placeViews()
 
         // To make sure that the views the most likely to be visible are loaded first, we first load
         // the current one, then the next ones and to finish the previous ones.
@@ -409,7 +425,9 @@ final class PaginationView: UIView, Loggable {
     private(set) var slideSnapshotsTaken = 0
 
     /// The app covers a slide to the resource beside with its own view (`EPUBNavigatorViewController.appCoversSlides`).
-    var appCoversSlides = false
+    var appCoversSlides = false {
+        didSet { setNeedsLayout() }
+    }
 
     private func slideToView(at index: Int, location: PageLocation, animated: Bool) async {
         let fromOffset = scrollView.contentOffset
