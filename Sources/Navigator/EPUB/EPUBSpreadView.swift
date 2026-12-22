@@ -331,6 +331,9 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         scrollView.delegate = nil
         // It waits in the window, so its page process stays visible for the next spread's load (`WebViewPark`).
         let webView = webView
+        // Its old document draws nothing from here: laid out again at each size the web view passes through on its way
+        // into the next spread, a long chapter in columns held that spread's request 1.6 s (gatefold#1156).
+        webView.evaluateJavaScript("document.documentElement.style.display = 'none'")
         WebViewPark.park(webView, from: self)
         viewModel.reusableWebViews.give(webView, letGo: { WebViewPark.unpark(webView) })
     }
