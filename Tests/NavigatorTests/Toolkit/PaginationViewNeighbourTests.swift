@@ -171,6 +171,41 @@ import UIKit
         #expect(view.loadedViews.keys.sorted() == [3, 4], "only the new place and its own neighbour stay loaded")
     }
 
+    /// A jump made while a neighbour asked for still loads: the loads queued for the jump go one at a time, its own
+    /// page first, and the neighbour's load, once done, starts none of them beside it. It went on through the queue
+    /// and loaded the jump's neighbour beside its page, whose web view then waited 5 to 6 s for its own load on
+    /// Gatefold's CI, and a turn made then gave up (anyhoo probe run 51263912014).
+    @Test func aJumpMadeWhileANeighbourLoadsLoadsItsOwnPageFirst() async {
+        let (window, view, pages) = pagination(holding: [1, 3])
+        defer { window.isHidden = true; withExtendedLifetime(pages) {} }
+        await until { !pages.reports.isEmpty }
+        view.setPreload(previous: 0, next: 1)
+        await until { pages.made[1] != nil }
+        #expect(await view.goToIndex(3, location: .start, options: NavigatorGoOptions(animated: false)))
+        await until { pages.made[3] != nil }
+        pages.made[1]?.letGo()
+        await until { pages.made[4] != nil }
+        #expect(pages.made[4] == nil, "the jump's neighbour loaded beside its page while the page still loaded")
+        pages.made[3]?.letGo()
+        await until { pages.made[4]?.went == true }
+        #expect(view.loadedViews.keys.sorted() == [3, 4])
+    }
+
+    /// Neighbours asked for while a jump's page still loads wait for it, as they do behind any load under way.
+    @Test func aNeighbourAskedForWhileAJumpLoadsWaitsForItsPage() async {
+        let (window, view, pages) = pagination(holding: [3])
+        defer { window.isHidden = true; withExtendedLifetime(pages) {} }
+        await until { !pages.reports.isEmpty }
+        #expect(await view.goToIndex(3, location: .start, options: NavigatorGoOptions(animated: false)))
+        await until { pages.made[3] != nil }
+        view.setPreload(previous: 0, next: 1)
+        await until { pages.made[4] != nil }
+        #expect(pages.made[4] == nil, "the neighbour loaded beside the jump's page while the page still loaded")
+        pages.made[3]?.letGo()
+        await until { pages.made[4]?.went == true }
+        #expect(view.loadedViews.keys.sorted() == [3, 4])
+    }
+
     @Test func noNeighbourLoadsUntilOneIsAskedFor() async {
         let (window, view, pages) = pagination()
         defer { window.isHidden = true; withExtendedLifetime(pages) {} }
