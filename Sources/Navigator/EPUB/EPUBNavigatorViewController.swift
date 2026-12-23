@@ -1522,8 +1522,7 @@ extension EPUBNavigatorViewController: PaginationViewDelegate {
         let spreadView = spreadViewType.init(
             viewModel: viewModel,
             spread: spread,
-            scripts: [],
-            animatedLoad: false
+            scripts: []
         )
         spreadView.delegate = self
         spreadView.animatesLoadingIndicator = animatesLoadingIndicator

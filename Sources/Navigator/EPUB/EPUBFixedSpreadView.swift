@@ -21,13 +21,12 @@ final class EPUBFixedSpreadView: EPUBSpreadView {
     required init(
         viewModel: EPUBNavigatorViewModel,
         spread: EPUBSpread,
-        scripts: [WKUserScript],
-        animatedLoad: Bool
+        scripts: [WKUserScript]
     ) {
         var scripts = scripts
         scripts.append(WKUserScript(source: Self.fixedScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
 
-        super.init(viewModel: viewModel, spread: spread, scripts: scripts, animatedLoad: animatedLoad)
+        super.init(viewModel: viewModel, spread: spread, scripts: scripts)
     }
 
     override func setupWebView() {

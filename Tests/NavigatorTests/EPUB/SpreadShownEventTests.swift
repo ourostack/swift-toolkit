@@ -10,7 +10,7 @@ import Testing
 import UIKit
 
 /// What a spread shows changes in two ways besides its load's own steps: the spread is shown (its spinner stops and its
-/// page fades in), or its spinner gives up on a spread that never began loading, leaving the page with nothing on it.
+/// page shows), or its spinner gives up on a spread that never began loading, leaving the page with nothing on it.
 /// Both are told as load events (`spreadLoadChanged`), so an app can follow what the page shows by events rather than
 /// looking at its views again and again (gatefold#1000: a loading sign kept by a 100 ms look loop).
 @MainActor struct SpreadShownEventTests {
@@ -35,7 +35,7 @@ import UIKit
             readingProgression: .ltr,
             spread: false
         ).first)
-        let spreadView = EPUBReflowableSpreadView(viewModel: viewModel, spread: spread, scripts: [], animatedLoad: false)
+        let spreadView = EPUBReflowableSpreadView(viewModel: viewModel, spread: spread, scripts: [])
         spreadView.delegate = navigator
         return (navigator, spreadView)
     }
@@ -53,6 +53,8 @@ import UIKit
         made.1.showSpread()
         #expect(events == [.shown], "showing the spread told \(events)")
         #expect(alphaWhenTold == 1, "the spread said it was shown before its page was shown: an app reading it then sees nothing")
+        #expect(made.1.scrollView.layer.animationKeys() == nil,
+                "showing the spread added animations \(made.1.scrollView.layer.animationKeys() ?? []): UIKit waits on them, unseen beside the page")
         _ = made.0
     }
 

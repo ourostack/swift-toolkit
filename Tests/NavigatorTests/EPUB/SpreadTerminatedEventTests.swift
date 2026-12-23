@@ -36,7 +36,7 @@ import WebKit
             readingProgression: .ltr,
             spread: false
         ).first)
-        let spreadView = EPUBReflowableSpreadView(viewModel: viewModel, spread: spread, scripts: [], animatedLoad: false)
+        let spreadView = EPUBReflowableSpreadView(viewModel: viewModel, spread: spread, scripts: [])
         spreadView.delegate = navigator
         return (navigator, spreadView)
     }

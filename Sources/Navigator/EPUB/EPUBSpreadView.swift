@@ -60,9 +60,6 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 
     private var lastClick: ClickEvent?
 
-    /// If YES, the content will be faded in once loaded.
-    let animatedLoad: Bool
-
     weak var activityIndicatorView: UIActivityIndicatorView?
     /// Stops the spinner of a spread that never begins loading.
     private lazy var activityIndicatorTimeout = LoadingIndicatorTimeout { [weak self] in
@@ -112,12 +109,10 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     required init(
         viewModel: EPUBNavigatorViewModel,
         spread: EPUBSpread,
-        scripts: [WKUserScript],
-        animatedLoad: Bool
+        scripts: [WKUserScript]
     ) {
         self.viewModel = viewModel
         self.spread = spread
-        self.animatedLoad = animatedLoad
 
         // A spread that reuses web views loads in the one its predecessor let go, whose page process is running
         // (`WebViewReuse`); a cold process would hold its load for seconds.
@@ -646,10 +641,10 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     func showSpread() {
         activityIndicatorView?.stopAnimating()
         activityIndicatorTimeout.spreadDidShow()
-        UIView.animate(withDuration: animatedLoad ? 0.3 : 0, animations: {
-            self.scrollView.alpha = 1
-        })
-        // Told after the alpha is set: the animation's model value is already 1, so an app reading it sees the page.
+        // Set outright: `UIView.animate` with no duration still adds an opacity animation that UIKit (and XCTest) waits
+        // on, run unseen by a spread shown beside the one in view (gatefold's main run 51177000277).
+        scrollView.alpha = 1
+        // Told after the alpha is set, so an app reading it sees the page.
         loadDid(.shown)
     }
 
