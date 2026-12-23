@@ -94,7 +94,9 @@ final class PaginationView: UIView, Loggable {
         let lastIndex = scheduleLoadPages(from: currentIndex, upToPositionCount: next, direction: .forward, location: .start)
         let firstIndex = scheduleLoadPages(from: currentIndex, upToPositionCount: previous, direction: .backward, location: .end)
         flushViews(outside: firstIndex ... lastIndex)
-        loadPages()
+        if !loadingPages {
+            loadPages()
+        }
     }
 
     private func flushViews(outside kept: ClosedRange<Int>) {
@@ -322,18 +324,26 @@ final class PaginationView: UIView, Loggable {
     }
 
     private func loadPages() {
+        loadingPages = true
         loadPagesTask.replace { @MainActor in
             await loadNextPage(reportsAfter: true)
+            guard !Task.isCancelled else {
+                return
+            }
+            loadingPages = false
             delegate?.paginationViewDidUpdateViews(self)
         }
     }
 
     private var loadPagesTask: Task<Void, Never>?
+    /// A run through the queue is under way: neighbours asked for (`setPreload`) join its queue, after its page.
+    private var loadingPages = false
 
     /// Loads the queued page views in turn. `reportsAfter`: the first one, the page in view, is reported as soon as it
-    /// has loaded when neighbours are still queued behind it, so they never hold it.
+    /// has loaded when neighbours are still queued behind it, so they never hold it. A run replaced (`loadPages`) loads
+    /// nothing more once its page is done: the run that replaced it goes through the queue, one page at a time.
     private func loadNextPage(reportsAfter: Bool = false) async {
-        guard let (index, location) = loadingIndexQueue.popFirst() else {
+        guard !Task.isCancelled, let (index, location) = loadingIndexQueue.popFirst() else {
             return
         }
 
