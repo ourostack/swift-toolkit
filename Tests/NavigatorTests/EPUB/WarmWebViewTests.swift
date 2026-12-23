@@ -37,7 +37,7 @@ import WebKit
             readingProgression: .ltr,
             spread: false
         )
-        return EPUBReflowableSpreadView(viewModel: viewModel, spread: spreads[index], scripts: [], animatedLoad: false)
+        return EPUBReflowableSpreadView(viewModel: viewModel, spread: spreads[index], scripts: [])
     }
 
     @Test func aNavigatorsFirstSpreadLoadsInTheWarmWebView() throws {
@@ -158,7 +158,7 @@ import WebKit
             readingProgression: .ltr,
             spread: false
         )
-        let fixed = EPUBFixedSpreadView(viewModel: viewModel(), spread: spreads[0], scripts: [], animatedLoad: false)
+        let fixed = EPUBFixedSpreadView(viewModel: viewModel(), spread: spreads[0], scripts: [])
         #expect(fixed.webView !== warm)
         #expect(EPUBNavigatorViewController.hasWarmWebView)
     }

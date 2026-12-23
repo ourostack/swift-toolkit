@@ -100,7 +100,7 @@ final class BookPagesStayLocalTests: XCTestCase {
         let spread = try XCTUnwrap(EPUBSpread.makeSpreads(
             for: local, readingOrder: local.readingOrder, readingProgression: .ltr, spread: false
         ).first)
-        let spreadView = EPUBReflowableSpreadView(viewModel: viewModel, spread: spread, scripts: [], animatedLoad: false)
+        let spreadView = EPUBReflowableSpreadView(viewModel: viewModel, spread: spread, scripts: [])
         spreadView.delegate = navigator
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
         spreadView.frame = window.bounds

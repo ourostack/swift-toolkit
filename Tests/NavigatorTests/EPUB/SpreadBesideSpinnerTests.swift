@@ -34,7 +34,7 @@ import UIKit
             readingProgression: .ltr,
             spread: false
         ).first)
-        return EPUBReflowableSpreadView(viewModel: viewModel, spread: spread, scripts: [], animatedLoad: false)
+        return EPUBReflowableSpreadView(viewModel: viewModel, spread: spread, scripts: [])
     }
 
     @Test func aSpreadBesideThePageKeepsItsSpinnerStillWhileItLoads() throws {

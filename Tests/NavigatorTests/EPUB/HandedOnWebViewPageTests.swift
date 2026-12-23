@@ -102,7 +102,7 @@ final class HandedOnWebViewPageTests: XCTestCase {
         defer { window.isHidden = true }
         let model = EPUBNavigatorViewModel(publication: publication, readingOrder: publication.readingOrder, config: .init())
         let spreads = EPUBSpread.makeSpreads(for: publication, readingOrder: publication.readingOrder, readingProgression: .ltr, spread: false)
-        let spread = EPUBReflowableSpreadView(viewModel: model, spread: spreads[0], scripts: [], animatedLoad: false)
+        let spread = EPUBReflowableSpreadView(viewModel: model, spread: spreads[0], scripts: [])
         spread.frame = window.bounds
         window.addSubview(spread)
         load("<html><body><p>Words</p></body></html>", at: "readium://book/", in: spread.webView)

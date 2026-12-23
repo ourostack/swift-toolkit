@@ -34,7 +34,7 @@ import WebKit
             readingProgression: .ltr,
             spread: false
         )
-        return EPUBReflowableSpreadView(viewModel: viewModel, spread: spreads[index], scripts: [], animatedLoad: false)
+        return EPUBReflowableSpreadView(viewModel: viewModel, spread: spreads[index], scripts: [])
     }
 
     /// A navigator in a parent, one of whose spreads has been on screen and was taken down, as a closing book's are when

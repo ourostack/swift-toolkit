@@ -21,16 +21,14 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     required init(
         viewModel: EPUBNavigatorViewModel,
         spread: EPUBSpread,
-        scripts: [WKUserScript],
-        animatedLoad: Bool
+        scripts: [WKUserScript]
     ) {
         super.init(
             viewModel: viewModel,
             spread: spread,
             scripts: [
                 WKUserScript(source: Self.reflowableScript, injectionTime: .atDocumentStart, forMainFrameOnly: false),
-            ],
-            animatedLoad: animatedLoad
+            ]
         )
     }
 
