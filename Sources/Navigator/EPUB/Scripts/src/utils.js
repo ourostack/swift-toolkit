@@ -25,9 +25,6 @@ window.addEventListener(
 window.addEventListener(
   "load",
   function () {
-    // The page's width as it loads, before any frame: a scroll asked of the
-    // page before its first frame snaps by it (see `snapOffset`).
-    viewportWidth = window.innerWidth;
     var pendingResize;
     const observer = new ResizeObserver(() => {
       if (pendingResize) {
@@ -44,8 +41,15 @@ window.addEventListener(
   false
 );
 
+// The width of a screen of the page, from its layout. `window.innerWidth` is in
+// zoomed pixels, and WebKit can show a page zoomed out for a moment while it
+// loads: a page measured then was four screens wide, so every later scroll
+// snapped pages short and a one-screen chapter got a blank column.
+function getPageWidth() {
+  return document.scrollingElement.clientWidth;
+}
+
 function onViewportWidthChanged() {
-  viewportWidth = window.innerWidth;
   appendVirtualColumnIfNeeded();
   // A page off a page boundary inside the last screen is on its way to the
   // end: a scroll to the end of an odd number of columns stops half a screen
@@ -64,19 +68,20 @@ function onViewportWidthChanged() {
  * before the last one: the last screen is partly in view.
  */
 function isInsideTheLastScreen() {
-  if (isScrollModeEnabled() || isRTL() || !viewportWidth) {
+  if (isScrollModeEnabled() || isRTL()) {
     return false;
   }
-  const root = document.scrollingElement;
+  const width = getPageWidth();
   const x = window.scrollX;
-  const last = Math.max(0, root.scrollWidth - window.innerWidth);
-  return x > 0 && x % viewportWidth != 0 && x > last - viewportWidth;
+  const last = Math.max(0, document.scrollingElement.scrollWidth - width);
+  return x > 0 && x % width != 0 && x > last - width;
 }
 
 function snapToTheLastScreen() {
   const root = document.scrollingElement;
-  const last = Math.max(0, root.scrollWidth - window.innerWidth);
-  root.scrollLeft = last - (last % viewportWidth);
+  const width = getPageWidth();
+  const last = Math.max(0, root.scrollWidth - width);
+  root.scrollLeft = last - (last % width);
 }
 
 /**
@@ -90,7 +95,7 @@ function appendVirtualColumnIfNeeded() {
     virtualCol?.remove();
   } else {
     var documentWidth = document.scrollingElement.scrollWidth;
-    var pageWidth = window.innerWidth;
+    var pageWidth = getPageWidth();
     var colCount = documentWidth / pageWidth;
     var hasOddColCount = (Math.round(colCount * 2) / 2) % 1 > 0.1;
     if (hasOddColCount) {
@@ -109,7 +114,6 @@ function appendVirtualColumnIfNeeded() {
 
 var lastKnownProgressions;
 var ticking = false;
-var viewportWidth = 0;
 
 /**
  * First and last progressions in range [0 - 1].
@@ -137,7 +141,6 @@ function onScroll() {
     };
   } else {
     let scrollX = window.scrollX;
-    const viewportWidth = window.innerWidth;
     const totalContentWidth = root.scrollWidth;
 
     if (isRTL()) {
@@ -145,7 +148,7 @@ function onScroll() {
     }
     lastKnownProgressions = {
       first: scrollX / totalContentWidth,
-      last: (scrollX + viewportWidth) / totalContentWidth,
+      last: (scrollX + getPageWidth()) / totalContentWidth,
     };
   }
 
@@ -234,7 +237,7 @@ export function scrollToPosition(position, dir, animated) {
     // screen and the virtual column), the end snapped to a screen is the
     // width itself, a whole screen past the last one: WebKit clamps it, but a
     // page put there first has no column in view.
-    const last = Math.max(0, documentWidth - window.innerWidth);
+    const last = Math.max(0, documentWidth - getPageWidth());
     scrollTo({
       left: Math.min(Math.max(snapOffset(offset), -last), last),
       animated,
@@ -272,7 +275,7 @@ function scrollToRect(rect, animated) {
 export function scrollLeft(dir, animated) {
   var isRTL = dir == "rtl";
   var documentWidth = document.scrollingElement.scrollWidth;
-  var pageWidth = window.innerWidth;
+  var pageWidth = getPageWidth();
   var offset = window.scrollX - pageWidth;
   var minOffset = isRTL ? -(documentWidth - pageWidth) : 0;
   return scrollToOffset(Math.max(offset, minOffset), animated);
@@ -283,7 +286,7 @@ export function scrollLeft(dir, animated) {
 export function scrollRight(dir, animated) {
   var isRTL = dir == "rtl";
   var documentWidth = document.scrollingElement.scrollWidth;
-  var pageWidth = window.innerWidth;
+  var pageWidth = getPageWidth();
   var offset = window.scrollX + pageWidth;
   var maxOffset = isRTL ? 0 : documentWidth - pageWidth;
   return scrollToOffset(Math.min(offset, maxOffset), animated);
@@ -293,9 +296,9 @@ export function scrollRight(dir, animated) {
 // Returns false if the page scroll position is already close enough to the given offset.
 function scrollToOffset(offset, animated) {
   var currentOffset = window.scrollX;
-  var pageWidth = window.innerWidth;
+  var pageWidth = getPageWidth();
 
-  // In some case the scrollX cannot reach the position respecting to innerWidth
+  // In some case the scrollX cannot reach the position respecting to pageWidth
   var diff = Math.abs(currentOffset - offset) / pageWidth;
   var moved = diff > 0.01;
 
@@ -316,14 +319,12 @@ function scrollTo({ left, top, animated } = {}) {
 }
 
 // Snap the offset to the screen width (page width).
-// The width is learned in a frame after the page's load. A page that has had
-// no frame yet (hidden, just loaded) snaps by its width as it is now: a snap by
-// 0 is NaN, and a scroll to NaN goes to 0, the page's first screen. With no
-// width at all, the offset is left unsnapped.
+// With no width at all, the offset is left unsnapped: a snap by 0 is NaN, and a
+// scroll to NaN goes to 0, the page's first screen.
 function snapOffset(offset) {
   const delta = isRTL() ? -1 : 1;
   const value = offset + delta;
-  const width = viewportWidth || window.innerWidth;
+  const width = getPageWidth();
   if (!width) {
     return offset;
   }
