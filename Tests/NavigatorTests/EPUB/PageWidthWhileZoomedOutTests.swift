@@ -84,7 +84,9 @@ import WebKit
         }
         return blank;
         """, contentWorld: .page) as? Int)
+        try await look(web, "zoomed out")
         try await zoom(web, to: 1, innerWidth: 400)
+        try await look(web, "zoomed in")
         return (web, blankFrames)
     }
 
@@ -100,6 +102,11 @@ import WebKit
         try #require(width == innerWidth, "the page is \(width) pt wide to its script at zoom \(scale)")
     }
 
+    private func look(_ web: WKWebView, _ at: String) async throws {
+        let js = try await web.evaluateJavaScript("JSON.stringify({client: document.scrollingElement.clientWidth, inner: innerWidth, outerVV: visualViewport.width, vvScale: visualViewport.scale, scrollW: document.scrollingElement.scrollWidth, x: scrollX, body: document.body.getBoundingClientRect().width, col1: document.querySelectorAll('.col')[1].getBoundingClientRect().left, blank: !!document.getElementById('readium-virtual-page')})")
+        print("PROBE", at, js as Any, web.scrollView.contentOffset, web.scrollView.contentSize, web.scrollView.zoomScale)
+    }
+
     private func number(_ web: WKWebView, _ script: String) async throws -> Int {
         try #require(try await web.evaluateJavaScript(script) as? NSNumber).intValue
     }
@@ -109,6 +116,7 @@ import WebKit
         let (web, _) = try await measuredZoomedOut(columns: 8)
         _ = try await web.evaluateJavaScript("readium.scrollToPosition(0.5, 'ltr', false); true")
         let landed = try await number(web, "window.scrollX")
+        for i in 0 ..< 5 { try await look(web, "after scroll \(i)"); try await Task.sleep(nanoseconds: 200_000_000) }
         #expect(landed == 800, "landed at \(landed), not on the third screen at 800")
     }
 
