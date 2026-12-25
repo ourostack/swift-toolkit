@@ -14,7 +14,7 @@ jobs:
       - name: Probe
         run: |
           xcrun simctl list > /dev/null
-          for i in 1 2; do
+          for i in 1; do
             xcodebuild test -scheme Readium-Package -destination "platform=iOS Simulator,name=iPhone 17 Pro,OS=latest,arch=arm64" -only-testing:ReadiumNavigatorTests/SnapBeforeAFrameTests > log$i.txt 2>&1 || true
-            grep -hE "PROBE|landed at|blank column in|passed after|failed after" log$i.txt | tee -a "$GITHUB_STEP_SUMMARY" || true
+            grep -hE "PROBE|error:|landed at|blank column in|passed after|failed after" log$i.txt | tee -a "$GITHUB_STEP_SUMMARY" || true
           done

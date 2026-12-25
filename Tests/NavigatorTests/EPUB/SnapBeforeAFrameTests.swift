@@ -134,11 +134,14 @@ import WebKit
     }
 
     /// Probe (gatefold#1348): where the page and the native scroll view stand after one scroll, over time.
-    @Test(arguments: [false, true]) func probeLostScroll(inWindow: Bool) async throws {
+    @Test(arguments: [false, true], [false, true]) func probeLostScroll(inWindow: Bool, waits: Bool) async throws {
         var lost = 0
         for round in 1 ... 100 {
             let (web, loaded) = await load(inWindow: inWindow)
             defer { withExtendedLifetime(loaded) {} }
+            let began = Date()
+            let settled = waits ? await NativeSizeSettle.wait(for: web, vertically: false) : false
+            if waits { print("PROBEWAIT window=\(inWindow) settled=\(settled) ms=\(Int(Date().timeIntervalSince(began) * 1000))") }
             let before = "\(Int(web.scrollView.contentOffset.x))/\(Int(web.scrollView.contentSize.width))"
             _ = try await web.evaluateJavaScript("""
             window.seen = []; window.t0 = performance.now();
@@ -156,13 +159,13 @@ import WebKit
             let seen = try await web.evaluateJavaScript("window.seen.join(' ')") as? String ?? "?"
             if last != 800 || looks.contains(where: { !$0.hasPrefix("800|") }) {
                 lost += 1
-                print("PROBE window=\(inWindow) round=\(round) native before \(before) looks \(looks) events \(seen)")
+                print("PROBE window=\(inWindow) waits=\(waits) round=\(round) native before \(before) looks \(looks) events \(seen)")
             } else if round <= 3 {
-                print("PROBE ok window=\(inWindow) round=\(round) native before \(before) looks \(looks) events \(seen)")
+                print("PROBE ok window=\(inWindow) waits=\(waits) round=\(round) native before \(before) looks \(looks) events \(seen)")
             }
             web.window?.isHidden = true
             web.removeFromSuperview()
         }
-        print("PROBE window=\(inWindow) lost \(lost) of 100")
+        print("PROBE window=\(inWindow) waits=\(waits) lost \(lost) of 100")
     }
 }
