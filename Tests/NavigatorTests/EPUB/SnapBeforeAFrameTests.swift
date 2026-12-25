@@ -21,6 +21,7 @@ import WebKit
 @MainActor @Suite(.serialized) final class SnapBeforeAFrameTests {
     private final class Loaded: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var done: CheckedContinuation<Void, Never>?
+        var window: UIWindow?
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             done?.resume()
@@ -61,8 +62,8 @@ import WebKit
     })()
     """
 
-    /// Loaded in no window, set up as `EPUBSpreadView` and `EPUBReflowableSpreadView` set theirs up, paginated.
-    private func load() async -> (WKWebView, Loaded) {
+    /// Loaded in no window unless `inWindow`, set up as `EPUBSpreadView` and `EPUBReflowableSpreadView` set theirs up, paginated.
+    private func load(inWindow: Bool = false) async -> (WKWebView, Loaded) {
         let loaded = Loaded()
         let configuration = WKWebViewConfiguration()
         for name in Self.handlers {
@@ -79,6 +80,12 @@ import WebKit
         web.scrollView.bounces = false
         web.scrollView.isPagingEnabled = true
         web.navigationDelegate = loaded
+        if inWindow {
+            let window = UIWindow(frame: web.frame)
+            window.addSubview(web)
+            window.isHidden = false
+            loaded.window = window
+        }
         await withCheckedContinuation { continuation in
             loaded.done = continuation
             web.loadHTMLString(Self.page, baseURL: nil)
@@ -91,6 +98,9 @@ import WebKit
     /// the claim.
     private func scroll(_ call: String) async throws -> (asked: [String], landed: Int) {
         let (web, loaded) = await load()
+        // Scrolled before the scroll view has the page's size, it is sent back to the start now and then (gatefold#1348).
+        let sized = await NativeSizeSettle.wait(for: web, vertically: false)
+        #expect(sized, "the scroll view never took the page's size")
         defer { withExtendedLifetime(loaded) {} }
         let laidOut = try #require(try await web.evaluateJavaScript(
             "[document.scrollingElement.scrollWidth, window.innerWidth, window.scrollX]"
@@ -124,5 +134,22 @@ import WebKit
         let (asked, landed) = try await scroll("readium.scrollToPosition(0.5, 'ltr', false)")
         #expect(asked == ["400"], "asked for \(asked), not the middle screen at 400")
         #expect(landed == 400, "landed at \(landed), not the middle screen at 400")
+    }
+
+    /// A page on screen that scrolls as it finishes loading keeps the place: without the wait, 47 of 100 were sent back to
+    /// the start as the scroll view took the page's size (gatefold#1348).
+    @Test func aPageOnScreenKeepsItsFirstScroll() async throws {
+        for round in 1 ... 10 {
+            let (web, loaded) = await load(inWindow: true)
+            defer { withExtendedLifetime(loaded) {} }
+            let settled = await NativeSizeSettle.wait(for: web, vertically: false)
+            #expect(settled, "round \(round): the scroll view never took the page's size")
+            _ = try await web.evaluateJavaScript("readium.scrollToId('there', false); true")
+            try await Task.sleep(nanoseconds: 300_000_000)
+            let x = try await (web.evaluateJavaScript("window.scrollX") as? NSNumber)?.intValue
+            #expect(x == 800, "round \(round): at \(x ?? -1), not the 800 it was sent to")
+            web.window?.isHidden = true
+            web.removeFromSuperview()
+        }
     }
 }
