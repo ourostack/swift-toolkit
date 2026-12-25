@@ -68,14 +68,23 @@ final class LocationAtIdleTests: XCTestCase {
 
         var owedAfter: Bool?
         Task { @MainActor in
-            // Another chapter, not beside this one, so its page is made during the jump.
-            _ = await navigator.go(to: Link(href: chapters[3], mediaType: .xhtml), options: .none)
+            // The chapter beside this one, slid to, so the jump lasts a few frames.
+            _ = await navigator.go(to: Link(href: chapters[1], mediaType: .xhtml), options: .animated)
             owedAfter = navigator.owesLocationUpdate
         }
+        wait(30) { navigator.isNavigating }
+        // The page's change, told here by the test: when WebKit tells it depends on how fast the chapter loads.
+        navigator.paginationViewDidUpdateViews(PaginationView(
+            frame: .zero,
+            preloadPreviousPositionCount: 0,
+            preloadNextPositionCount: 0,
+            isScrollEnabled: true
+        ))
+        XCTAssertTrue(navigator.owesLocationUpdate, "the jump was over before the page's change, so this proves nothing")
         wait(120) { owedAfter != nil }
-        XCTAssertEqual(delegate.owedAtIdle, [true], "the jump owed no location when it ended, so this proves nothing")
+        XCTAssertEqual(delegate.owedAtIdle, [true], "the location was told or forgotten before the jump ended")
         XCTAssertEqual(owedAfter, false, "the jump ended with its location still to be told")
-        wait(30) { delegate.locations.last == chapters[3] }
-        XCTAssertEqual(delegate.locations.last, chapters[3], "the jump's location was never told")
+        wait(30) { delegate.locations.last == chapters[1] }
+        XCTAssertEqual(delegate.locations.last, chapters[1], "the jump's location was never told")
     }
 }
