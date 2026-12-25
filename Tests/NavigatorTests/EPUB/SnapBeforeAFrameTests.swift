@@ -146,7 +146,7 @@ import WebKit
             #expect(settled, "round \(round): the scroll view never took the page's size")
             _ = try await web.evaluateJavaScript("readium.scrollToId('there', false); true")
             try await Task.sleep(nanoseconds: 300_000_000)
-            let x = (try await web.evaluateJavaScript("window.scrollX") as? NSNumber)?.intValue
+            let x = try await (web.evaluateJavaScript("window.scrollX") as? NSNumber)?.intValue
             #expect(x == 800, "round \(round): at \(x ?? -1), not the 800 it was sent to")
             web.window?.isHidden = true
             web.removeFromSuperview()
