@@ -21,6 +21,7 @@ import WebKit
 @MainActor @Suite(.serialized) final class SnapBeforeAFrameTests {
     private final class Loaded: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var done: CheckedContinuation<Void, Never>?
+        var window: UIWindow?
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             done?.resume()
@@ -62,7 +63,7 @@ import WebKit
     """
 
     /// Loaded in no window, set up as `EPUBSpreadView` and `EPUBReflowableSpreadView` set theirs up, paginated.
-    private func load() async -> (WKWebView, Loaded) {
+    private func load(inWindow: Bool = false) async -> (WKWebView, Loaded) {
         let loaded = Loaded()
         let configuration = WKWebViewConfiguration()
         for name in Self.handlers {
@@ -79,6 +80,12 @@ import WebKit
         web.scrollView.bounces = false
         web.scrollView.isPagingEnabled = true
         web.navigationDelegate = loaded
+        if inWindow {
+            let window = UIWindow(frame: web.frame)
+            window.addSubview(web)
+            window.isHidden = false
+            loaded.window = window
+        }
         await withCheckedContinuation { continuation in
             loaded.done = continuation
             web.loadHTMLString(Self.page, baseURL: nil)
@@ -124,5 +131,38 @@ import WebKit
         let (asked, landed) = try await scroll("readium.scrollToPosition(0.5, 'ltr', false)")
         #expect(asked == ["400"], "asked for \(asked), not the middle screen at 400")
         #expect(landed == 400, "landed at \(landed), not the middle screen at 400")
+    }
+
+    /// Probe (gatefold#1348): where the page and the native scroll view stand after one scroll, over time.
+    @Test(arguments: [false, true]) func probeLostScroll(inWindow: Bool) async throws {
+        var lost = 0
+        for round in 1 ... 100 {
+            let (web, loaded) = await load(inWindow: inWindow)
+            defer { withExtendedLifetime(loaded) {} }
+            let before = "\(Int(web.scrollView.contentOffset.x))/\(Int(web.scrollView.contentSize.width))"
+            _ = try await web.evaluateJavaScript("""
+            window.seen = []; window.t0 = performance.now();
+            window.addEventListener('scroll', () => window.seen.push(Math.round(performance.now() - window.t0) + ':' + window.scrollX));
+            true
+            """)
+            _ = try await web.evaluateJavaScript("readium.scrollToId('there', false); window.seen.push('asked:' + window.scrollX); true")
+            var looks: [String] = []
+            var last = -1
+            for wait in [0, 20, 50, 200, 500] {
+                if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait) * 1_000_000) }
+                last = (try await web.evaluateJavaScript("window.scrollX") as? NSNumber)?.intValue ?? -1
+                looks.append("\(last)|\(Int(web.scrollView.contentOffset.x))/\(Int(web.scrollView.contentSize.width))")
+            }
+            let seen = try await web.evaluateJavaScript("window.seen.join(' ')") as? String ?? "?"
+            if last != 800 || looks.contains(where: { !$0.hasPrefix("800|") }) {
+                lost += 1
+                print("PROBE window=\(inWindow) round=\(round) native before \(before) looks \(looks) events \(seen)")
+            } else if round <= 3 {
+                print("PROBE ok window=\(inWindow) round=\(round) native before \(before) looks \(looks) events \(seen)")
+            }
+            web.window?.isHidden = true
+            web.removeFromSuperview()
+        }
+        print("PROBE window=\(inWindow) lost \(lost) of 100")
     }
 }
