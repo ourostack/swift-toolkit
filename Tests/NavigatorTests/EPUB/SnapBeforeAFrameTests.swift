@@ -134,9 +134,9 @@ import WebKit
     }
 
     /// Probe (gatefold#1348): where the page and the native scroll view stand after one scroll, over time.
-    @Test(arguments: [false, true], [false, true]) func probeLostScroll(inWindow: Bool, waits: Bool) async throws {
+    @Test(arguments: [true], [true]) func probeLostScroll(inWindow: Bool, waits: Bool) async throws {
         var lost = 0
-        for round in 1 ... 100 {
+        for round in 1 ... 400 {
             let (web, loaded) = await load(inWindow: inWindow)
             defer { withExtendedLifetime(loaded) {} }
             let began = Date()
@@ -166,6 +166,6 @@ import WebKit
             web.window?.isHidden = true
             web.removeFromSuperview()
         }
-        print("PROBE window=\(inWindow) waits=\(waits) lost \(lost) of 100")
+        print("PROBE window=\(inWindow) waits=\(waits) lost \(lost) of 400")
     }
 }
