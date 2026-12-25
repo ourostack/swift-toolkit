@@ -175,6 +175,15 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         // gone to: it is laid out again first (`LayoutSettle`).
         await evaluateScript(LayoutSettle.script)
 
+        // A move made before the scroll view has the page's size is undone as the size comes (`NativeSizeSettle`). The
+        // start has nowhere to be sent back from.
+        if !pendingLocation.location.isStart {
+            let settled = await NativeSizeSettle.wait(for: webView, vertically: viewModel.scroll)
+            if !settled {
+                log(.info, "the load's move goes before the scroll view has the page's size, in \(spread.first.link.href)")
+            }
+        }
+
         // Tests only (`EPUBNavigatorViewController.reportsMoveAfterLoad`): where the move below goes.
         if
             let report = EPUBNavigatorViewController.reportsMoveAfterLoad,
