@@ -107,8 +107,8 @@ import WebKit
     /// Half of the four screens' 1600 pt is 800, where the third one starts.
     @Test func aScrollLandsOnItsScreen() async throws {
         let (web, _) = try await measuredZoomedOut(columns: 8)
-        _ = try await web.evaluateJavaScript("readium.scrollToPosition(0.5, 'ltr', false); true")
-        let landed = try await number(web, "window.scrollX")
+        // Read in the scroll's own turn: zooming in centered the page at 600, and WebKit can put that back after it.
+        let landed = try await number(web, "readium.scrollToPosition(0.5, 'ltr', false); window.scrollX")
         #expect(landed == 800, "landed at \(landed), not on the third screen at 800")
     }
 
