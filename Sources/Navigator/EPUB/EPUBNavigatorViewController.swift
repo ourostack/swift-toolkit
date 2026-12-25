@@ -281,6 +281,11 @@ open class EPUBNavigatorViewController: InputObservableViewController,
             case .idle:
                 paginationView?.blocksTouches = false
             }
+
+            // A location that changed meanwhile is told now.
+            if state.becameIdle(from: oldValue), owesLocationUpdate {
+                updateCurrentLocation()
+            }
         }
     }
 
@@ -871,15 +876,22 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     /// Used to avoid sending twice the same location.
     private var notifiedCurrentLocation: Locator?
 
-    private lazy var updateCurrentLocation = execute(
-        // If we're not in an `idle` state, we postpone the notification.
-        when: { [weak self] in self?.state == .idle },
-        pollingInterval: 0.1
-    ) { [weak self] in
-        guard let self = self else {
+    /// Whether the location changed while the navigator was navigating: it's
+    /// computed and told once it's idle again (`state`).
+    private(set) var owesLocationUpdate = false
+
+    private func updateCurrentLocation() {
+        guard state == .idle else {
+            owesLocationUpdate = true
             return
         }
+        owesLocationUpdate = false
+        Task { [weak self] in
+            await self?.tellCurrentLocation()
+        }
+    }
 
+    private func tellCurrentLocation() async {
         (currentLocation, viewport) = await computeCurrentLocationAndViewport()
 
         if
