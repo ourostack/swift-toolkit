@@ -62,6 +62,10 @@ import WebKit
     })()
     """
 
+    /// A guard against a hang, not a measure: the navigator's own 1 s ran out on a crowded CI runner, whose first web view
+    /// took minutes to load (runs 51844707828 and 52052855801).
+    private static let sizeLimit: TimeInterval = 120
+
     /// Loaded in no window unless `inWindow`, set up as `EPUBSpreadView` and `EPUBReflowableSpreadView` set theirs up, paginated.
     private func load(inWindow: Bool = false) async -> (WKWebView, Loaded) {
         let loaded = Loaded()
@@ -99,7 +103,7 @@ import WebKit
     private func scroll(_ call: String) async throws -> (asked: [String], landed: Int) {
         let (web, loaded) = await load()
         // Scrolled before the scroll view has the page's size, it is sent back to the start now and then (gatefold#1348).
-        let sized = await NativeSizeSettle.wait(for: web, vertically: false)
+        let sized = await NativeSizeSettle.wait(for: web, vertically: false, limit: Self.sizeLimit)
         #expect(sized, "the scroll view never took the page's size")
         defer { withExtendedLifetime(loaded) {} }
         let laidOut = try #require(try await web.evaluateJavaScript(
@@ -142,7 +146,7 @@ import WebKit
         for round in 1 ... 10 {
             let (web, loaded) = await load(inWindow: true)
             defer { withExtendedLifetime(loaded) {} }
-            let settled = await NativeSizeSettle.wait(for: web, vertically: false)
+            let settled = await NativeSizeSettle.wait(for: web, vertically: false, limit: Self.sizeLimit)
             #expect(settled, "round \(round): the scroll view never took the page's size")
             _ = try await web.evaluateJavaScript("readium.scrollToId('there', false); true")
             try await Task.sleep(nanoseconds: 300_000_000)
