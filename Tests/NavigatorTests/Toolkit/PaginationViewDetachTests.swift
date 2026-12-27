@@ -37,7 +37,7 @@ import UIKit
     /// Waits for the load run under way to end, which it reports whether or not it made a page.
     private func report(_ count: Int, of pages: Pages) async throws {
         for _ in 0 ..< 1000 where pages.reports < count {
-            try await Task.sleep(for: .milliseconds(5))
+            try await Task.sleep(nanoseconds: 5_000_000)
         }
         try #require(pages.reports >= count, "the load run never ended")
     }
