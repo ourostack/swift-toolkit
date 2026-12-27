@@ -60,10 +60,12 @@ import UIKit
         #expect(pages.made == [0], "taken out, it made a page")
         #expect(view.isEmpty)
 
+        // Put back, it makes the page it was sent to meanwhile.
         let before = pages.reports
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
         window.addSubview(view)
-        view.reloadAtIndex(2, location: .start, pageCount: 5, readingProgression: .ltr)
         try await report(before + 1, of: pages)
-        #expect(pages.made == [0, 2], "put back, it makes its page")
+        #expect(pages.made == [0, 3], "put back, it makes its page")
     }
 }

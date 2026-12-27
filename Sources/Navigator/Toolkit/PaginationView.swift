@@ -239,7 +239,6 @@ final class PaginationView: UIView, Loggable {
         isDetached = newSuperview == nil
 
         if newSuperview == nil {
-            loadingIndexQueue.removeAll()
             // Remove all spread views to break retain cycles
             for (_, view) in loadedViews {
                 view.removeFromSuperview()
