@@ -234,6 +234,10 @@ final class PaginationView: UIView, Loggable {
     override func willMove(toSuperview newSuperview: UIView?) {
         super.willMove(toSuperview: newSuperview)
 
+        // Taken out, it makes no more pages: this is the only place that lets go of them, so one made later (a jump still
+        // finding its place as the app takes the navigator down) would keep its web view for good (Gatefold's anyhoo#116).
+        isDetached = newSuperview == nil
+
         if newSuperview == nil {
             // Remove all spread views to break retain cycles
             for (_, view) in loadedViews {
@@ -242,6 +246,9 @@ final class PaginationView: UIView, Loggable {
             loadedViews.removeAll()
         }
     }
+
+    /// Set once the view is taken out of its superview, until it is put in one again.
+    private var isDetached = false
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -343,7 +350,7 @@ final class PaginationView: UIView, Loggable {
     /// has loaded when neighbours are still queued behind it, so they never hold it. A run replaced (`loadPages`) loads
     /// nothing more once its page is done: the run that replaced it goes through the queue, one page at a time.
     private func loadNextPage(reportsAfter: Bool = false) async {
-        guard !Task.isCancelled, let (index, location) = loadingIndexQueue.popFirst() else {
+        guard !Task.isCancelled, !isDetached, let (index, location) = loadingIndexQueue.popFirst() else {
             return
         }
 
