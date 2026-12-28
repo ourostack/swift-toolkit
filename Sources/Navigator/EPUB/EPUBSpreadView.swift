@@ -942,6 +942,10 @@ extension EPUBSpreadView: UIScrollViewDelegate {
         webView.clearSelection()
     }
 
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        // To be overridden.
+    }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         // Do not remove, overridden in subclasses.
     }

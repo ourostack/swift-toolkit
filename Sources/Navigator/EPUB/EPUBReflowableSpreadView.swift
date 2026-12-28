@@ -209,12 +209,16 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             return await super.go(to: direction, options: options)
         }
 
+        guard let from = await placeBeforeTurn() else {
+            // The view was cleared: there is no page left to turn.
+            return true
+        }
         guard let target = TurnTarget(
-            from: scrollView.contentOffset.x,
+            from: from.scriptX,
             toTheRight: direction == .right,
             contentWidth: scrollView.contentSize.width,
             width: scrollView.bounds.width,
-            rtl: viewModel.settings.cssLayout.htmlDir.isRTL ?? (viewModel.readingProgression == .rtl)
+            rtl: from.rtl
         ) else {
             return false
         }
@@ -223,9 +227,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         // prevent glitches when turning pages without animation.
         // See https://github.com/readium/swift-toolkit/issues/737#issuecomment-4090386881
         //
-        // The page is sent to a place, not moved by a width: the script and
-        // the scroll view can disagree for a moment on where it is, and it may
-        // have been left between two screens.
+        // The page is sent to a place, not moved by a width: it may have been
+        // left between two screens.
         let turn = "a turn \(direction == .left ? "left" : "right")"
         nativeScroll.moveStarted(turn)
         defer { nativeScroll.moveEnded(turn, at: Date()) }
@@ -236,6 +239,37 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         }
 
         return true
+    }
+
+    /// Where the page's script has the page, and whether it is laid out right
+    /// to left, once the scroll view agrees. A move reaches one of them a
+    /// moment before the other, and a turn counted from the old place would be
+    /// lost. Nil if the view is cleared meanwhile.
+    ///
+    /// The page says how it is laid out: a horizontal Japanese book reads right
+    /// to left, but its columns go left to right.
+    private func placeBeforeTurn() async -> (scriptX: CGFloat, rtl: Bool)? {
+        let limit = Date().addingTimeInterval(0.3)
+        while true {
+            let result = await evaluateScript("""
+            (function () {
+              const style = window.getComputedStyle(document.documentElement);
+              return [window.scrollX, style.direction === "rtl" || style.writingMode === "vertical-rl" ? 1 : 0];
+            })();
+            """)
+            guard !isCleared else { return nil }
+            let end = max(0, scrollView.contentSize.width - scrollView.bounds.width)
+            guard let seen = (try? result.get()) as? [NSNumber], seen.count == 2 else {
+                let rtl = viewModel.settings.cssLayout.htmlDir.isRTL ?? (viewModel.readingProgression == .rtl)
+                return (scrollView.contentOffset.x - (rtl ? end : 0), rtl)
+            }
+            let scriptX = CGFloat(seen[0].doubleValue)
+            let rtl = seen[1].boolValue
+            if abs(scriptX + (rtl ? end : 0) - scrollView.contentOffset.x) < 1 || Date() > limit {
+                return (scriptX, rtl)
+            }
+            try? await Task.sleep(seconds: 0.01)
+        }
     }
 
     override func userDidInteract() {
@@ -465,9 +499,11 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
                 try? await Task.sleep(seconds: 0.8)
                 await waitUntilOver(request, limit: Self.lateScrollLimit)
                 // A touch can stop the animation short of its page. The script
-                // isn't awaited: a page too busy to run it doesn't hold the turn.
-                for _ in 0 ..< 2 where !isOver(request) {
-                    Task { await evaluateScript(target.script(animated: false)) }
+                // isn't awaited: a page too busy to run it doesn't hold the turn,
+                // and it doesn't move the page once the turn is over.
+                for _ in 0 ..< 2 where !isOver(request) && !isLaidOutAgain(since: request) {
+                    let script = target.script(animated: false, before: Date().addingTimeInterval(0.5))
+                    Task { await evaluateScript(script) }
                     await waitUntilOver(request, limit: 0.5)
                 }
                 scrollDidEnd(for: request)
@@ -662,6 +698,12 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         super.scrollViewWillBeginDragging(scrollView)
         // The page is the user's now.
+        scrollDidEnd()
+    }
+
+    override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        super.scrollViewDidEndDragging(scrollView, willDecelerate: decelerate)
+        // A drag that began before the turn did.
         scrollDidEnd()
     }
 

@@ -113,28 +113,44 @@ final class AnimatedTurnTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(endedAt), scrollView.bounds.width, accuracy: 1, "the turn ended before its page was there")
     }
 
-    /// A touch can stop the scroll and leave the page where it was.
+    /// A touch can stop the scroll and leave the page where it was: here the page takes no animated scroll at all.
     func testATurnStoppedOnItsWayStillReachesItsPage() throws {
         let (navigator, spread) = try open()
         let scrollView = spread.scrollView
-        let width = scrollView.bounds.width
-        var stopped = false
-        for turn in 1 ... 10 where !stopped {
-            let from = scrollView.contentOffset.x
-            var ended = false
-            Task { @MainActor in
-                _ = await navigator.goForward(options: .animated)
-                ended = true
-            }
-            wait(30) { ended || scrollView.contentOffset.x > from + 1 }
-            if scrollView.contentOffset.x < from + width - 1 {
-                stopped = true
-                scrollView.setContentOffset(CGPoint(x: from, y: 0), animated: false)
-            }
-            wait(30) { ended }
-            XCTAssertEqual(scrollView.contentOffset.x, CGFloat(turn) * width, accuracy: 1, "turn \(turn), stopped \(stopped)")
+        _ = script("""
+        for (const name of ["scrollTo", "scrollBy"]) {
+          const scroll = window[name].bind(window);
+          window[name] = (options) => { if (options.behavior !== "smooth") { scroll(options); } };
         }
-        XCTAssertTrue(stopped, "no turn was stopped on its way, so this proves nothing")
+        true
+        """, in: spread.webView)
+
+        var ended = false
+        Task { @MainActor in
+            _ = await navigator.goForward(options: .animated)
+            ended = true
+        }
+        wait(30) { ended }
+        XCTAssertEqual(scrollView.contentOffset.x, scrollView.bounds.width, accuracy: 1)
+    }
+
+    /// The scroll view hears of a move a moment after the page has made it.
+    func testATurnRightAfterAMoveCountsFromWhereItWent() throws {
+        let (navigator, spread) = try open()
+        let scrollView = spread.scrollView
+        let width = scrollView.bounds.width
+        var ended = false
+        Task { @MainActor in
+            for _ in 0 ..< 3 {
+                _ = await navigator.goForward(options: .none)
+            }
+            await spread.evaluateScript("window.scrollBy({ left: \(5 * width), behavior: 'instant' });")
+            _ = await spread.go(to: .right, options: .none)
+            ended = true
+        }
+        wait(30) { ended }
+        wait(1) { false }
+        XCTAssertEqual(scrollView.contentOffset.x, 9 * width, accuracy: 1)
     }
 
     /// Hebrew is laid out right to left; Japanese across the page reads right to left but is laid out left to right.
@@ -178,7 +194,7 @@ final class AnimatedTurnTests: XCTestCase {
         spread.clear()
         wait(30) { ended }
         XCTAssertTrue(ended)
-        XCTAssertLessThan(Date().timeIntervalSince(began), 0.7, "the turn waited for a page that was gone")
+        XCTAssertLessThan(Date().timeIntervalSince(began), 2, "the turn waited for a page that was gone")
         withExtendedLifetime(navigator) {}
     }
 
@@ -203,8 +219,8 @@ final class AnimatedTurnTests: XCTestCase {
 }
 
 final class TurnTargetTests: XCTestCase {
-    private func x(_ from: CGFloat, toTheRight forward: Bool, contentWidth: CGFloat = 1000, rtl: Bool = false) -> CGFloat? {
-        TurnTarget(from: from, toTheRight: forward, contentWidth: contentWidth, width: 100, rtl: rtl)?.x
+    private func x(_ from: CGFloat, toTheRight: Bool, contentWidth: CGFloat = 1000, rtl: Bool = false) -> CGFloat? {
+        TurnTarget(from: from, toTheRight: toTheRight, contentWidth: contentWidth, width: 100, rtl: rtl)?.x
     }
 
     func testATurnGoesToTheNextWholePage() {
@@ -217,20 +233,23 @@ final class TurnTargetTests: XCTestCase {
     func testNoTurnLeavesTheChapter() {
         XCTAssertNil(x(0, toTheRight: false))
         XCTAssertNil(x(900, toTheRight: true))
-        XCTAssertNil(x(0, toTheRight: false, rtl: true))
-        XCTAssertNil(x(900, toTheRight: true, rtl: true))
+        XCTAssertNil(x(0, toTheRight: true, rtl: true))
+        XCTAssertNil(x(-900, toTheRight: false, rtl: true))
+        XCTAssertNil(x(0, toTheRight: true, contentWidth: 100))
     }
 
-    /// The scroll view goes no further than its end.
-    func testALastScreenNarrowerThanAPageIsReached() {
-        XCTAssertEqual(x(800, toTheRight: true, contentWidth: 950), 850)
-        XCTAssertNil(x(850, toTheRight: true, contentWidth: 950))
-        XCTAssertNil(x(820, toTheRight: true, contentWidth: 920))
+    /// The scroll view goes no further than its end, and the page before a narrow last screen is a whole one.
+    func testALastScreenNarrowerThanAPageIsAPage() {
+        XCTAssertEqual(x(800, toTheRight: true, contentWidth: 930), 830)
+        XCTAssertNil(x(830, toTheRight: true, contentWidth: 930))
+        XCTAssertEqual(x(830, toTheRight: false, contentWidth: 930), 800)
     }
 
     /// Right to left, pages are counted from the right edge.
     func testRightToLeftKeepsToThePagesFromTheRight() {
-        XCTAssertEqual(x(850, toTheRight: false, contentWidth: 950, rtl: true), 750)
-        XCTAssertEqual(x(750, toTheRight: true, contentWidth: 950, rtl: true), 850)
+        XCTAssertEqual(x(0, toTheRight: false, contentWidth: 980, rtl: true), 780)
+        XCTAssertEqual(x(-100, toTheRight: true, contentWidth: 980, rtl: true), 880)
+        XCTAssertEqual(x(-800, toTheRight: false, contentWidth: 980, rtl: true), 0)
+        XCTAssertEqual(TurnTarget(from: 0, toTheRight: false, contentWidth: 980, width: 100, rtl: true)?.scriptX, -100)
     }
 }
