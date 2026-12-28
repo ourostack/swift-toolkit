@@ -209,17 +209,16 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             return await super.go(to: direction, options: options)
         }
 
+        // A chapter still loading, with no pages yet, has none to wait for: the
+        // turn goes on past it.
+        if !isSpreadLoaded {
+            guard target(of: direction, from: placeInScrollView) != nil else { return false }
+        }
         guard let from = await placeBeforeTurn() else {
             // The view was cleared: there is no page left to turn.
             return true
         }
-        guard let target = TurnTarget(
-            from: from.scriptX,
-            toTheRight: direction == .right,
-            contentWidth: scrollView.contentSize.width,
-            width: scrollView.bounds.width,
-            rtl: from.rtl
-        ) else {
+        guard let target = target(of: direction, from: from) else {
             return false
         }
 
@@ -241,6 +240,27 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         return true
     }
 
+    /// `window.scrollX`, negative right to left, and whether the page is laid
+    /// out right to left.
+    private typealias Place = (scriptX: CGFloat, rtl: Bool)
+
+    private func target(of direction: EPUBSpreadView.Direction, from place: Place) -> TurnTarget? {
+        TurnTarget(
+            from: place.scriptX,
+            toTheRight: direction == .right,
+            contentWidth: scrollView.contentSize.width,
+            width: scrollView.bounds.width,
+            rtl: place.rtl
+        )
+    }
+
+    /// Where the scroll view has the page, for when its script can't say.
+    private var placeInScrollView: Place {
+        let rtl = viewModel.settings.cssLayout.stylesheets.htmlDir.isRTL ?? (viewModel.readingProgression == .rtl)
+        let end = max(0, scrollView.contentSize.width - scrollView.bounds.width)
+        return (scrollView.contentOffset.x - (rtl ? end : 0), rtl)
+    }
+
     /// Where the page's script has the page, and whether it is laid out right
     /// to left, once the scroll view agrees. A move reaches one of them a
     /// moment before the other, and a turn counted from the old place would be
@@ -248,7 +268,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     ///
     /// The page says how it is laid out: a horizontal Japanese book reads right
     /// to left, but its columns go left to right.
-    private func placeBeforeTurn() async -> (scriptX: CGFloat, rtl: Bool)? {
+    private func placeBeforeTurn() async -> Place? {
         let limit = Date().addingTimeInterval(0.3)
         while true {
             let result = await evaluateScript("""
@@ -258,11 +278,10 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             })();
             """)
             guard !isCleared else { return nil }
-            let end = max(0, scrollView.contentSize.width - scrollView.bounds.width)
             guard let seen = (try? result.get()) as? [NSNumber], seen.count == 2 else {
-                let rtl = viewModel.settings.cssLayout.stylesheets.htmlDir.isRTL ?? (viewModel.readingProgression == .rtl)
-                return (scrollView.contentOffset.x - (rtl ? end : 0), rtl)
+                return placeInScrollView
             }
+            let end = max(0, scrollView.contentSize.width - scrollView.bounds.width)
             let scriptX = CGFloat(seen[0].doubleValue)
             let rtl = seen[1].boolValue
             if abs(scriptX + (rtl ? end : 0) - scrollView.contentOffset.x) < 1 || Date() > limit {

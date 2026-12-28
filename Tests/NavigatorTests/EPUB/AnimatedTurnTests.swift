@@ -64,7 +64,17 @@ final class AnimatedTurnTests: XCTestCase {
 
     /// A chapter many screens long, open on its first.
     private func open(language: String? = nil, reads: ReadiumShared.ReadingProgression = .ltr) throws -> (EPUBNavigatorViewController, EPUBReflowableSpreadView) {
-        let words = (0 ..< 400).map { "<p>Paragraph \($0) of a chapter long enough to turn through.</p>" }.joined()
+        let navigator = try show(paragraphs: 400, language: language, reads: reads)
+        wait(120) { delegate.opened && !navigator.isNavigating }
+        let spread = try XCTUnwrap(spread(in: navigator.view), "no chapter on screen")
+        wait(120) { spread.scrollView.contentSize.width > 20 * spread.scrollView.bounds.width }
+        XCTAssertGreaterThan(spread.scrollView.contentSize.width, 20 * spread.scrollView.bounds.width, "the chapter has too few pages")
+        wait(1) { false }
+        return (navigator, spread)
+    }
+
+    private func show(paragraphs: Int, language: String? = nil, reads: ReadiumShared.ReadingProgression = .ltr) throws -> EPUBNavigatorViewController {
+        let words = (0 ..< paragraphs).map { "<p>Paragraph \($0) of a chapter long enough to turn through.</p>" }.joined()
         let page = "<!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Chapter</title></head><body>\(words)</body></html>"
         let publication = Publication(
             manifest: Manifest(
@@ -83,12 +93,7 @@ final class AnimatedTurnTests: XCTestCase {
         window.rootViewController = navigator
         window.isHidden = false
         self.window = window
-        wait(120) { delegate.opened && !navigator.isNavigating }
-        let spread = try XCTUnwrap(spread(in: navigator.view), "no chapter on screen")
-        wait(120) { spread.scrollView.contentSize.width > 20 * spread.scrollView.bounds.width }
-        XCTAssertGreaterThan(spread.scrollView.contentSize.width, 20 * spread.scrollView.bounds.width, "the chapter has too few pages")
-        wait(1) { false }
-        return (navigator, spread)
+        return navigator
     }
 
     /// The end of an earlier scroll's reports comes while the turn is under way.
@@ -199,6 +204,22 @@ final class AnimatedTurnTests: XCTestCase {
         XCTAssertTrue(ended)
         XCTAssertLessThan(Date().timeIntervalSince(began), 2, "the turn waited for a page that was gone")
         withExtendedLifetime(navigator) {}
+    }
+
+    /// The reader can go on past a chapter that never loads.
+    func testATurnPastAChapterStillLoadingDoesNotWaitForIt() throws {
+        EPUBNavigatorViewController.losesSpreadLoadMessages = { _, _ in true }
+        defer { EPUBNavigatorViewController.losesSpreadLoadMessages = nil }
+        let navigator = try show(paragraphs: 1)
+        wait(120) { spread(in: navigator.view) != nil }
+        let spread = try XCTUnwrap(spread(in: navigator.view), "no chapter on screen")
+        wait(3) { false }
+        XCTAssertFalse(spread.isSpreadLoaded)
+
+        var turned: Bool?
+        Task { @MainActor in turned = await spread.go(to: .right, options: .animated) }
+        wait(10) { turned != nil }
+        XCTAssertEqual(turned, false, "the turn waited for the chapter to load")
     }
 
     func testATurnFromBetweenTwoPagesLandsOnAWholeOne() throws {
