@@ -212,7 +212,7 @@ final class AnimatedTurnTests: XCTestCase {
         defer { EPUBNavigatorViewController.losesSpreadLoadMessages = nil }
         let navigator = try show(paragraphs: 1)
         wait(120) { self.spread(in: navigator.view) != nil }
-        let spread = try XCTUnwrap(self.spread(in: navigator.view), "no chapter on screen")
+        let spread = try XCTUnwrap(spread(in: navigator.view), "no chapter on screen")
         wait(3) { false }
         XCTAssertFalse(spread.isSpreadLoaded)
 
