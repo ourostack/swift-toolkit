@@ -209,19 +209,13 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             return await super.go(to: direction, options: options)
         }
 
-        let factor: CGFloat = {
-            switch direction {
-            case .left:
-                return -1
-            case .right:
-                return 1
-            }
-        }()
-
-        guard scrollView.bounds.width > 0 else { return false }
-        let offsetX = scrollView.bounds.width * factor
-        let targetX = round((scrollView.contentOffset.x + offsetX) / offsetX) * offsetX
-        guard 0 ..< scrollView.contentSize.width ~= targetX else {
+        guard let target = TurnTarget(
+            from: scrollView.contentOffset.x,
+            toTheRight: direction == .right,
+            contentWidth: scrollView.contentSize.width,
+            width: scrollView.bounds.width,
+            rtl: viewModel.settings.cssLayout.htmlDir.isRTL ?? (viewModel.readingProgression == .rtl)
+        ) else {
             return false
         }
 
@@ -229,22 +223,16 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         // prevent glitches when turning pages without animation.
         // See https://github.com/readium/swift-toolkit/issues/737#issuecomment-4090386881
         //
-        // `scrollBy` is used instead of `scrollTo` because RTL content uses
-        // negative `window.scrollX` values in WKWebView, whereas UIKit's
-        // `contentOffset.x` is always non-negative. A relative displacement
-        // is coordinate-system agnostic and works for both LTR and RTL.
-        //
-        // It is measured from where the page is, so a page left between two
-        // screens goes to a whole one.
-        let step = targetX - scrollView.contentOffset.x
-        let behavior = options.animated ? "smooth" : "instant"
+        // The page is sent to a place, not moved by a width: the script and
+        // the scroll view can disagree for a moment on where it is, and it may
+        // have been left between two screens.
         let turn = "a turn \(direction == .left ? "left" : "right")"
         nativeScroll.moveStarted(turn)
         defer { nativeScroll.moveEnded(turn, at: Date()) }
-        await evaluateScript("window.scrollBy({ left: \(step), behavior: '\(behavior)' });")
+        await evaluateScript(target.script(animated: options.animated))
 
         if options.animated {
-            await waitForScroll(to: targetX)
+            await waitForScroll(to: target)
         }
 
         return true
@@ -442,28 +430,13 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// Represents an in-flight animated page turn, waiting for the scroll
     /// animation to settle before completing.
     private class ScrollAnimationRequest {
-        /// Where the turn goes, in the layout it began in.
-        let targetX: CGFloat
-        let contentWidth: CGFloat
-        let width: CGFloat
+        let target: TurnTarget
 
         private var continuation: CheckedContinuation<Void, Never>?
 
-        init(targetX: CGFloat, in scrollView: UIScrollView, _ continuation: CheckedContinuation<Void, Never>) {
-            contentWidth = scrollView.contentSize.width
-            width = scrollView.bounds.width
-            // The last screen can be narrower than a page.
-            self.targetX = min(targetX, max(0, contentWidth - width))
+        init(target: TurnTarget, _ continuation: CheckedContinuation<Void, Never>) {
+            self.target = target
             self.continuation = continuation
-        }
-
-        func isReached(in scrollView: UIScrollView) -> Bool {
-            abs(scrollView.contentOffset.x - targetX) < 1
-        }
-
-        /// In another layout, the target is nobody's page.
-        func isLaidOutAgain(in scrollView: UIScrollView) -> Bool {
-            scrollView.contentSize.width != contentWidth || scrollView.bounds.width != width
         }
 
         /// Resumes the continuation. Safe to call multiple times; only the
@@ -478,38 +451,60 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// reports isn't enough: a report left over from the turn before ended the
     /// next one before it had moved, and the turn after that started between
     /// two pages (anyhoo#1551).
-    private func waitForScroll(to targetX: CGFloat) async {
+    private func waitForScroll(to target: TurnTarget) async {
+        // Cleared while the script ran: the web view may be another spread's.
+        guard !isCleared else { return }
+
         await withCheckedContinuation { continuation in
-            let request = ScrollAnimationRequest(targetX: targetX, in: scrollView, continuation)
+            let request = ScrollAnimationRequest(target: target, continuation)
             pendingScrollAnimation?.resume()
             pendingScrollAnimation = request
 
             // Safety net in case the end of the scroll is never reported.
             Task { @MainActor in
                 try? await Task.sleep(seconds: 0.8)
-                await waitUntilReached(request, limit: Self.lateScrollLimit)
-                // A touch can stop the animation short of its page.
-                if isStillDue(request) {
-                    let step = request.targetX - scrollView.contentOffset.x
-                    await evaluateScript("window.scrollBy({ left: \(step), behavior: 'instant' });")
-                    await waitUntilReached(request, limit: 0.5)
+                await waitUntilOver(request, limit: Self.lateScrollLimit)
+                // A touch can stop the animation short of its page. The script
+                // isn't awaited: a page too busy to run it doesn't hold the turn.
+                for _ in 0 ..< 2 where !isOver(request) {
+                    Task { await evaluateScript(target.script(animated: false)) }
+                    await waitUntilOver(request, limit: 0.5)
                 }
                 scrollDidEnd(for: request)
             }
         }
     }
 
-    private func waitUntilReached(_ request: ScrollAnimationRequest, limit: TimeInterval) async {
+    /// Waits until the turn has nothing left to wait for, or in a layout other
+    /// than its own, until the page is still.
+    private func waitUntilOver(_ request: ScrollAnimationRequest, limit: TimeInterval) async {
         let end = Date().addingTimeInterval(limit)
-        while isStillDue(request), Date() < end {
+        var lastX = scrollView.contentOffset.x
+        var stillSince = Date()
+        while !isOver(request), Date() < end {
             try? await Task.sleep(seconds: 0.02)
+            if scrollView.contentOffset.x != lastX {
+                lastX = scrollView.contentOffset.x
+                stillSince = Date()
+            }
+            if isLaidOutAgain(since: request), Date().timeIntervalSince(stillSince) > 0.1 {
+                scrollDidEnd(for: request)
+            }
         }
     }
 
-    private func isStillDue(_ request: ScrollAnimationRequest) -> Bool {
-        pendingScrollAnimation === request
-            && !request.isReached(in: scrollView)
-            && !request.isLaidOutAgain(in: scrollView)
+    /// Whether the turn has reached its page, ended, or given way to the user's
+    /// finger.
+    private func isOver(_ request: ScrollAnimationRequest) -> Bool {
+        pendingScrollAnimation !== request
+            || abs(scrollView.contentOffset.x - request.target.x) < 1
+            || scrollView.isDragging
+    }
+
+    /// In another layout, the turn's target is no page of its own.
+    private func isLaidOutAgain(since request: ScrollAnimationRequest) -> Bool {
+        abs(scrollView.contentSize.width - request.target.contentWidth) > 1
+            || abs(scrollView.bounds.width - request.target.width) > 1
     }
 
     /// Ends the turn under way, or only `request` if it is still that one.
@@ -636,7 +631,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             return
         }
 
-        if let request = pendingScrollAnimation, !isStillDue(request) {
+        if let request = pendingScrollAnimation, isOver(request) {
             scrollDidEnd(for: request)
         }
         delegate?.spreadViewPagesDidChange(self)

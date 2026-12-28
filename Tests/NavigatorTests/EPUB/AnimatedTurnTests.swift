@@ -60,17 +60,21 @@ final class AnimatedTurnTests: XCTestCase {
     }
 
     /// A chapter many screens long, open on its first.
-    private func open() throws -> (EPUBNavigatorViewController, EPUBReflowableSpreadView) {
+    private func open(language: String? = nil, reads: ReadiumShared.ReadingProgression = .ltr) throws -> (EPUBNavigatorViewController, EPUBReflowableSpreadView) {
         let words = (0 ..< 400).map { "<p>Paragraph \($0) of a chapter long enough to turn through.</p>" }.joined()
         let page = "<!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Chapter</title></head><body>\(words)</body></html>"
         let publication = Publication(
             manifest: Manifest(
-                metadata: Metadata(title: "Reflowable"),
+                metadata: Metadata(title: "Reflowable", languages: language.map { [$0] } ?? [], readingProgression: reads),
                 readingOrder: [Link(href: "chapter.html", mediaType: .xhtml)]
             ),
             container: SingleResourceContainer(resource: DataResource(string: page), at: AnyURL(string: "chapter.html")!)
         )
-        let navigator = try EPUBNavigatorViewController(publication: publication, initialLocation: nil)
+        let navigator = try EPUBNavigatorViewController(
+            publication: publication,
+            initialLocation: nil,
+            config: .init(preferences: EPUBPreferences(scroll: false, verticalText: false))
+        )
         navigator.delegate = delegate
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
         window.rootViewController = navigator
@@ -133,6 +137,51 @@ final class AnimatedTurnTests: XCTestCase {
         XCTAssertTrue(stopped, "no turn was stopped on its way, so this proves nothing")
     }
 
+    /// Hebrew is laid out right to left; Japanese across the page reads right to left but is laid out left to right.
+    func testTurnsGoOnAndBackWhicheverWayTheBookReads() throws {
+        for language in ["he", "ja"] {
+            delegate.opened = false
+            let (navigator, spread) = try open(language: language, reads: .rtl)
+            let scrollView = spread.scrollView
+            let width = scrollView.bounds.width
+            // From the middle, so there are pages both ways.
+            let start = scrollView.contentOffset.x
+            _ = script("window.scrollBy({ left: \(language == "he" ? -10 * width : 10 * width), behavior: 'instant' }); true", in: spread.webView)
+            wait(30) { abs(scrollView.contentOffset.x - start) > 9 * width }
+            XCTAssertEqual(abs(scrollView.contentOffset.x - start), 10 * width, accuracy: 1, language)
+            wait(1) { false }
+            for (direction, animated) in [(EPUBSpreadView.Direction.left, true), (.right, true), (.left, false), (.right, false)] {
+                let from = scrollView.contentOffset.x
+                var turned: Bool?
+                Task { @MainActor in turned = await spread.go(to: direction, options: NavigatorGoOptions(animated: animated)) }
+                wait(30) { turned != nil }
+                wait(1) { false }
+                XCTAssertEqual(turned, true, language)
+                XCTAssertEqual(scrollView.contentOffset.x, from + (direction == .left ? -width : width), accuracy: 1, "\(language) \(direction) animated \(animated)")
+            }
+            withExtendedLifetime(navigator) {}
+            window?.isHidden = true
+        }
+    }
+
+    /// Taken away while the turn's script runs, the turn is over: nothing will move that page again.
+    func testATurnOnAClearedPageEndsAtOnce() throws {
+        let (navigator, spread) = try open()
+        var ended = false
+        let began = Date()
+        Task { @MainActor in
+            _ = await spread.go(to: .right, options: .animated)
+            ended = true
+        }
+        // The script has been sent, and its answer can't come before the main thread is free.
+        RunLoop.main.run(until: Date())
+        spread.clear()
+        wait(30) { ended }
+        XCTAssertTrue(ended)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 0.7, "the turn waited for a page that was gone")
+        withExtendedLifetime(navigator) {}
+    }
+
     func testATurnFromBetweenTwoPagesLandsOnAWholeOne() throws {
         let (navigator, spread) = try open()
         let scrollView = spread.scrollView
@@ -150,5 +199,38 @@ final class AnimatedTurnTests: XCTestCase {
             wait(1) { false }
             XCTAssertEqual(scrollView.contentOffset.x, 2 * width, accuracy: 1, animated ? "animated" : "not animated")
         }
+    }
+}
+
+final class TurnTargetTests: XCTestCase {
+    private func x(_ from: CGFloat, toTheRight forward: Bool, contentWidth: CGFloat = 1000, rtl: Bool = false) -> CGFloat? {
+        TurnTarget(from: from, toTheRight: forward, contentWidth: contentWidth, width: 100, rtl: rtl)?.x
+    }
+
+    func testATurnGoesToTheNextWholePage() {
+        XCTAssertEqual(x(300, toTheRight: true), 400)
+        XCTAssertEqual(x(300, toTheRight: false), 200)
+        XCTAssertEqual(x(306, toTheRight: true), 400)
+        XCTAssertEqual(x(294, toTheRight: false), 200)
+    }
+
+    func testNoTurnLeavesTheChapter() {
+        XCTAssertNil(x(0, toTheRight: false))
+        XCTAssertNil(x(900, toTheRight: true))
+        XCTAssertNil(x(0, toTheRight: false, rtl: true))
+        XCTAssertNil(x(900, toTheRight: true, rtl: true))
+    }
+
+    /// The scroll view goes no further than its end.
+    func testALastScreenNarrowerThanAPageIsReached() {
+        XCTAssertEqual(x(800, toTheRight: true, contentWidth: 950), 850)
+        XCTAssertNil(x(850, toTheRight: true, contentWidth: 950))
+        XCTAssertNil(x(820, toTheRight: true, contentWidth: 920))
+    }
+
+    /// Right to left, pages are counted from the right edge.
+    func testRightToLeftKeepsToThePagesFromTheRight() {
+        XCTAssertEqual(x(850, toTheRight: false, contentWidth: 950, rtl: true), 750)
+        XCTAssertEqual(x(750, toTheRight: true, contentWidth: 950, rtl: true), 850)
     }
 }
