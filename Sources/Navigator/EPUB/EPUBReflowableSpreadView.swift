@@ -232,29 +232,19 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         // `scrollBy` is used instead of `scrollTo` because RTL content uses
         // negative `window.scrollX` values in WKWebView, whereas UIKit's
         // `contentOffset.x` is always non-negative. A relative displacement
-        // (`offsetX`) is coordinate-system agnostic and works for both LTR and
-        // RTL.
+        // is coordinate-system agnostic and works for both LTR and RTL.
+        //
+        // It is measured from where the page is, so a page left between two
+        // screens goes to a whole one.
+        let step = targetX - scrollView.contentOffset.x
         let behavior = options.animated ? "smooth" : "instant"
         let turn = "a turn \(direction == .left ? "left" : "right")"
         nativeScroll.moveStarted(turn)
         defer { nativeScroll.moveEnded(turn, at: Date()) }
-        await evaluateScript("window.scrollBy({ left: \(offsetX), behavior: '\(behavior)' });")
+        await evaluateScript("window.scrollBy({ left: \(step), behavior: '\(behavior)' });")
 
         if options.animated {
-            // Waits for the scroll animation to finish.
-            await withCheckedContinuation { continuation in
-                let request = ScrollAnimationRequest(continuation)
-                pendingScrollAnimation?.resume()
-                pendingScrollAnimation = request
-
-                // Safety net in case `scrollDidEnd` never fires. The identity
-                // check on `request` ensures a stale timeout from a previous
-                // request does not resume a newer one.
-                Task { @MainActor in
-                    try? await Task.sleep(seconds: 0.8)
-                    scrollDidEnd(for: request)
-                }
-            }
+            await waitForScroll(to: targetX)
         }
 
         return true
@@ -445,13 +435,35 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
 
     private var pendingScrollAnimation: ScrollAnimationRequest?
 
+    /// How long an animated turn has to reach its page, after the 0.8 s it is
+    /// left alone, before it is put there without animation.
+    private static let lateScrollLimit: TimeInterval = 1.2
+
     /// Represents an in-flight animated page turn, waiting for the scroll
     /// animation to settle before completing.
     private class ScrollAnimationRequest {
+        /// Where the turn goes, in the layout it began in.
+        let targetX: CGFloat
+        let contentWidth: CGFloat
+        let width: CGFloat
+
         private var continuation: CheckedContinuation<Void, Never>?
 
-        init(_ continuation: CheckedContinuation<Void, Never>) {
+        init(targetX: CGFloat, in scrollView: UIScrollView, _ continuation: CheckedContinuation<Void, Never>) {
+            contentWidth = scrollView.contentSize.width
+            width = scrollView.bounds.width
+            // The last screen can be narrower than a page.
+            self.targetX = min(targetX, max(0, contentWidth - width))
             self.continuation = continuation
+        }
+
+        func isReached(in scrollView: UIScrollView) -> Bool {
+            abs(scrollView.contentOffset.x - targetX) < 1
+        }
+
+        /// In another layout, the target is nobody's page.
+        func isLaidOutAgain(in scrollView: UIScrollView) -> Bool {
+            scrollView.contentSize.width != contentWidth || scrollView.bounds.width != width
         }
 
         /// Resumes the continuation. Safe to call multiple times; only the
@@ -462,6 +474,45 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         }
     }
 
+    /// Waits until an animated turn has reached its page. The end of the page's
+    /// reports isn't enough: a report left over from the turn before ended the
+    /// next one before it had moved, and the turn after that started between
+    /// two pages (anyhoo#1551).
+    private func waitForScroll(to targetX: CGFloat) async {
+        await withCheckedContinuation { continuation in
+            let request = ScrollAnimationRequest(targetX: targetX, in: scrollView, continuation)
+            pendingScrollAnimation?.resume()
+            pendingScrollAnimation = request
+
+            // Safety net in case the end of the scroll is never reported.
+            Task { @MainActor in
+                try? await Task.sleep(seconds: 0.8)
+                await waitUntilReached(request, limit: Self.lateScrollLimit)
+                // A touch can stop the animation short of its page.
+                if isStillDue(request) {
+                    let step = request.targetX - scrollView.contentOffset.x
+                    await evaluateScript("window.scrollBy({ left: \(step), behavior: 'instant' });")
+                    await waitUntilReached(request, limit: 0.5)
+                }
+                scrollDidEnd(for: request)
+            }
+        }
+    }
+
+    private func waitUntilReached(_ request: ScrollAnimationRequest, limit: TimeInterval) async {
+        let end = Date().addingTimeInterval(limit)
+        while isStillDue(request), Date() < end {
+            try? await Task.sleep(seconds: 0.02)
+        }
+    }
+
+    private func isStillDue(_ request: ScrollAnimationRequest) -> Bool {
+        pendingScrollAnimation === request
+            && !request.isReached(in: scrollView)
+            && !request.isLaidOutAgain(in: scrollView)
+    }
+
+    /// Ends the turn under way, or only `request` if it is still that one.
     private func scrollDidEnd(for request: ScrollAnimationRequest? = nil) {
         guard request == nil || pendingScrollAnimation === request else {
             return
@@ -585,7 +636,9 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             return
         }
 
-        scrollDidEnd()
+        if let request = pendingScrollAnimation, !isStillDue(request) {
+            scrollDidEnd(for: request)
+        }
         delegate?.spreadViewPagesDidChange(self)
     }
 
@@ -610,6 +663,12 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     }
 
     // MARK: - UIScrollViewDelegate
+
+    override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        super.scrollViewWillBeginDragging(scrollView)
+        // The page is the user's now.
+        scrollDidEnd()
+    }
 
     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
         super.scrollViewDidScroll(scrollView)
