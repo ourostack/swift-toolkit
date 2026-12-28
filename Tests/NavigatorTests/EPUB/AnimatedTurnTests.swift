@@ -18,7 +18,10 @@ import XCTest
 final class AnimatedTurnTests: XCTestCase {
     private final class Delegate: EPUBNavigatorDelegate {
         var opened = false
-        func navigator(_ navigator: Navigator, locationDidChange locator: Locator) { opened = true }
+        func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
+            opened = true
+        }
+
         func navigator(_ navigator: Navigator, presentError error: NavigatorError) {}
     }
 

@@ -260,7 +260,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             guard !isCleared else { return nil }
             let end = max(0, scrollView.contentSize.width - scrollView.bounds.width)
             guard let seen = (try? result.get()) as? [NSNumber], seen.count == 2 else {
-                let rtl = viewModel.settings.cssLayout.htmlDir.isRTL ?? (viewModel.readingProgression == .rtl)
+                let rtl = viewModel.settings.cssLayout.stylesheets.htmlDir.isRTL ?? (viewModel.readingProgression == .rtl)
                 return (scrollView.contentOffset.x - (rtl ? end : 0), rtl)
             }
             let scriptX = CGFloat(seen[0].doubleValue)
