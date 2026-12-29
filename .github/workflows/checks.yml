@@ -12,13 +12,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [ before, after ]
+        leg: [ main, first, after ]
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - name: The sources before
-        if: matrix.leg == 'before'
-        run: git checkout 615895c -- Sources
+        if: matrix.leg != 'after'
+        run: git checkout ${{ matrix.leg == 'main' && '4b90bfc7b90428feb36a24c53ea03e13d7d5b568' || '4692af0' }} -- Sources
       - name: Test
         continue-on-error: true
         run: |
