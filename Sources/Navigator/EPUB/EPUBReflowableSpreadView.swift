@@ -160,7 +160,11 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     }
 
     override func spreadDidLoad() async {
+        // A document can load again in its view (a script of its own can reload it). What moved it before gives way.
+        moveRun += 1
+        let run = moveRun
         isMoving = true
+        waitedForNativeSize = false
         let link = spread.first.link
         if let linkJSON = try? link.jsonString() {
             await evaluateScript("readium.link = \(linkJSON);")
@@ -176,7 +180,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         // gone to: it is laid out again first (`LayoutSettle`).
         await evaluateScript(LayoutSettle.script)
 
-        let location = await goToWaitingLocations(afterLoad: true)
+        guard let location = await goToWaitingLocations(afterLoad: true, run: run) else { return }
         if case .end = location { holdEndThroughLateLayout() }
         nativeScroll.loadEnded(at: Date())
 
@@ -188,6 +192,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
 
     override func go(to direction: EPUBSpreadView.Direction, options: NavigatorGoOptions) async -> Bool {
         endHold(stop: "a turn")
+        placeChanges += 1
         guard !viewModel.scroll else {
             return await super.go(to: direction, options: options)
         }
@@ -406,6 +411,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     }
 
     private struct PendingLocation {
+        let id = UUID()
         var location: PageLocation
         var animated: Bool
     }
@@ -420,6 +426,18 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// Whether `goToWaitingLocations` is under way, or about to be, in a document just loaded.
     private var isMoving = false
 
+    /// The run of `goToWaitingLocations` that owns the locations waiting. A load starts one of its own, and the one
+    /// before stops there.
+    private var moveRun = 0
+
+    /// Whether the spread has come into view and hasn't been sent anywhere since.
+    private var isArriving = false
+
+    override func setInView(_ inView: Bool) {
+        if inView, !isInView { isArriving = true }
+        super.setInView(inView)
+    }
+
     /// Whether a move has waited for the scroll view to have the page's size since the load.
     private var waitedForNativeSize = false
 
@@ -428,6 +446,12 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         guard !isCleared else { return }
         if endHolding != nil { endHold(stop: "a move") }
 
+        // Loaded beside the page, it was put at a place nobody asked for, such as its end. Come to for a location that
+        // isn't in it, it shows its start.
+        if isArriving {
+            isArriving = false
+            waitingLocations.append(PendingLocation(location: .start, animated: false))
+        }
         waitingLocations.append(PendingLocation(location: location, animated: animated))
         // Moving waits until the document is loaded and laid out. Made at once in a loaded document whose load hasn't
         // moved yet, this move would be undone by the load's, to an earlier place (anyhoo#1608).
@@ -436,28 +460,32 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             return
         }
         isMoving = true
-        await goToWaitingLocations(afterLoad: false)
+        // The document loaded again meanwhile: the location still waits, and its load goes there.
+        if await goToWaitingLocations(afterLoad: false, run: moveRun) == nil, isMoving, !isCleared {
+            await waitGoToCompletion()
+        }
     }
 
-    /// Goes to the last location waiting, until none asked for meanwhile is left, and answers where that was. After a
-    /// load with none waiting, or none that is in the resource, it goes to `lastLocation`.
-    @discardableResult
-    private func goToWaitingLocations(afterLoad: Bool) async -> PageLocation {
-        while !isCleared {
-            let count = waitingLocations.count
-            guard let next = waitingLocations.last ?? (afterLoad ? PendingLocation(location: lastLocation, animated: false) : nil) else {
+    /// Goes to the last location waiting, until none asked for meanwhile is left, and answers where that was, or nil if
+    /// a load has started a run of its own. After a load with none waiting, or none that is in the resource, it goes to
+    /// `lastLocation`.
+    private func goToWaitingLocations(afterLoad: Bool, run: Int) async -> PageLocation? {
+        while run == moveRun, !isCleared {
+            let waiting = waitingLocations.last
+            guard let next = waiting ?? (afterLoad ? PendingLocation(location: lastLocation, animated: false) : nil) else {
                 break
             }
 
             // A move made before the scroll view has the page's size is undone as the size comes (`NativeSizeSettle`).
             // The start has nowhere to be sent back from.
             if !waitedForNativeSize, !next.location.isStart {
-                waitedForNativeSize = true
                 let settled = await NativeSizeSettle.wait(for: webView, vertically: viewModel.scroll)
+                guard run == moveRun else { break }
+                waitedForNativeSize = true
                 if !settled {
                     log(.info, "a move goes before the scroll view has the page's size, in \(spread.first.link.href)")
                 }
-                guard waitingLocations.count == count else { continue }
+                guard waitingLocations.last?.id == waiting?.id else { continue }
             }
 
             let place = next.location.testDescription
@@ -471,12 +499,13 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             }
 
             let found = await move(to: next.location, animated: next.animated, named: afterLoad ? "the load's move to \(place)" : "a move to \(place)")
+            guard run == moveRun else { break }
             if found { lastLocation = next.location }
-            let isLast = waitingLocations.count == count
-            if isLast, found || count == 0 { break }
-            if !found, count > 0 { waitingLocations.remove(at: count - 1) }
+            if waitingLocations.last?.id == waiting?.id, found || waiting == nil { break }
+            if !found, let waiting { waitingLocations.removeAll { $0.id == waiting.id } }
         }
 
+        guard run == moveRun else { return nil }
         waitingLocations.removeAll()
         isMoving = false
         didCompleteGoTo()
@@ -486,6 +515,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// Moves the loaded page, with the name `reportsNativeScroll` gives the move. False if the location isn't in it.
     private func move(to location: PageLocation, animated: Bool, named name: String) async -> Bool {
         if endHolding != nil { endHold(stop: "a move") }
+        placeChanges += 1
         nativeScroll.moveStarted(name)
         defer { nativeScroll.moveEnded(name, at: Date()) }
         switch location {
@@ -643,14 +673,19 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
 
         // Note: The JS layer does not take into account the scroll view's content inset. So it can't be used to reliably scroll to the top or the bottom of the page in scroll mode.
         if viewModel.scroll, !viewModel.verticalText, [0, 1].contains(progression) {
-            await waitForScriptScroll()
+            let arrival = await waitForScriptScroll()
             // Cleared meanwhile: the scroll view may be another spread's by now.
             guard !isCleared else { return false }
-            var contentOffset = scrollView.contentOffset
-            contentOffset.y = (progression == 0)
-                ? -scrollView.contentInset.top
-                : (scrollView.contentSize.height - scrollView.bounds.height + scrollView.contentInset.bottom)
-            scrollView.contentOffset = contentOffset
+            putScrollView(atTheEnd: progression == 1)
+            if let arrival {
+                // The page hasn't answered. The script's scroll can still come once it does, over this one.
+                let changes = placeChanges
+                Task { @MainActor in
+                    await arrival.value
+                    guard !isCleared, changes == placeChanges else { return }
+                    putScrollView(atTheEnd: progression == 1)
+                }
+            }
             return true
         } else {
             let dir = viewModel.readingProgression.rawValue
@@ -660,21 +695,50 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         }
     }
 
+    private func putScrollView(atTheEnd: Bool) {
+        var contentOffset = scrollView.contentOffset
+        contentOffset.y = atTheEnd
+            ? scrollView.contentSize.height - scrollView.bounds.height + scrollView.contentInset.bottom
+            : -scrollView.contentInset.top
+        scrollView.contentOffset = contentOffset
+    }
+
+    /// Counts the moves, the turns and the user's drags.
+    private var placeChanges = 0
+
     /// Whether the page's script has scrolled since the scroll view was last seen to agree with it.
     private var scriptScrolled = false
 
     /// The script's scroll reaches the scroll view after the script has answered. Set before it arrives, the scroll
-    /// view's offset would be undone by it.
-    private func waitForScriptScroll() async {
-        guard scriptScrolled else { return }
-        scriptScrolled = false
+    /// view's offset would be undone by it. Waits at most 0.3 s, and answers the wait still to be over if the page is
+    /// too busy to say.
+    private func waitForScriptScroll() async -> Task<Void, Never>? {
+        guard scriptScrolled else { return nil }
+        var isOver = false
+        let arrival = Task { @MainActor in
+            await scriptScrollArrives()
+            isOver = true
+        }
         let limit = Date().addingTimeInterval(0.3)
-        while !isCleared, !Task.isCancelled, Date() < limit {
+        while !isOver, !isCleared, !Task.isCancelled, Date() < limit {
+            try? await Task.sleep(seconds: 0.005)
+        }
+        return isOver ? nil : arrival
+    }
+
+    /// Waits until the scroll view is where the page's script says it is, at most 0.3 s from its first answer.
+    private func scriptScrollArrives() async {
+        var limit: Date?
+        while !isCleared {
             guard let y = await (try? evaluateScript("window.scrollY").get()) as? NSNumber else { return }
             let distance = scrollView.contentOffset.y - CGFloat(y.doubleValue)
-            if abs(distance) < 1 || abs(distance + scrollView.contentInset.top) < 1 { return }
+            if abs(distance) < 1 || abs(distance + scrollView.contentInset.top) < 1 { break }
+            let end = limit ?? Date().addingTimeInterval(0.3)
+            limit = end
+            guard Date() < end else { break }
             try? await Task.sleep(seconds: 0.01)
         }
+        scriptScrolled = false
     }
 
     /// Scrolls at the tag with ID `tagID`.
@@ -778,6 +842,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
 
     override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         super.scrollViewWillBeginDragging(scrollView)
+        placeChanges += 1
         // The page is the user's now.
         scrollDidEnd()
     }

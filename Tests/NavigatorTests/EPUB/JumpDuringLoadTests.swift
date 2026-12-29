@@ -164,7 +164,7 @@ final class JumpDuringLoadTests: XCTestCase {
     /// The scripts run in a chapter's embedded frames too, and one that loaded late said the chapter had.
     func testAFrameThatLoadsAfterAJumpLeavesThePage() throws {
         let navigator = try jump([])
-        var went = false, loads = 0, drew: Bool?
+        var went = false, loads = 0, told: Bool?
         navigator.spreadLoadChanged = { _, event in if event == .loaded { loads += 1 } }
         Task { @MainActor in
             _ = await navigator.go(to: place(0.8), options: .none)
@@ -172,8 +172,11 @@ final class JumpDuringLoadTests: XCTestCase {
             (function () {
               const frame = document.createElement("iframe");
               frame.style.cssText = "position: fixed; width: 100px; height: 100px; left: 0; top: 0;";
-              // Its script tells of its load in its first animation frame, which WebKit runs only with it in view.
-              frame.onload = () => frame.contentWindow.requestAnimationFrame(() => { window.embeddedDrew = true; });
+              // What its script does in its first animation frame, which WebKit doesn't run here.
+              frame.onload = () => {
+                frame.contentWindow.webkit.messageHandlers.spreadLoaded.postMessage({});
+                window.embeddedLoaded = true;
+              };
               frame.src = "frame.html";
               document.body.appendChild(frame);
               return true;
@@ -185,11 +188,11 @@ final class JumpDuringLoadTests: XCTestCase {
         XCTAssertTrue(went, "the jump never returned")
         wait(3) { false }
         Task { @MainActor in
-            let seen = await navigator.evaluateJavaScript("window.embeddedDrew === true")
-            drew = (try? seen.get()) as? Bool ?? false
+            let seen = await navigator.evaluateJavaScript("window.embeddedLoaded === true")
+            told = (try? seen.get()) as? Bool ?? false
         }
-        wait(10) { drew != nil }
-        XCTAssertEqual(drew, true, "the frame never loaded")
+        wait(10) { told != nil }
+        XCTAssertEqual(told, true, "the frame never loaded")
         XCTAssertEqual(loads, 0, "the frame's load was taken for the chapter's")
         try assertPage(of: 0.8, in: navigator)
     }
@@ -217,6 +220,92 @@ final class JumpDuringLoadTests: XCTestCase {
         wait(EPUBReflowableSpreadView.endHoldLimit + 1) { false }
         XCTAssertEqual(navigator.currentLocation?.href.string, "chapter0.html")
         XCTAssertLessThan(navigator.currentLocation?.locations.progression ?? 1, 0.05, "not at the chapter's start")
+    }
+
+    /// A jump to the start in scroll mode waits for the page's script to have scrolled, but not for a page too busy to
+    /// say. The script's scroll doesn't undo it later either.
+    func testAJumpToAnEdgeInScrollModeDoesNotWaitForABusyPage() throws {
+        for edge in [PageLocation.start, .end] {
+            let navigator = try open(at: place(0.2), scroll: true)
+            var shown = false, went: TimeInterval?
+            navigator.spreadLoadChanged = { _, event in if event == .shown { shown = true } }
+            show(navigator)
+            wait(120) { shown && !navigator.isNavigating }
+            let chapter = try XCTUnwrap(spread(in: navigator.view), "no chapter on screen")
+            Task { @MainActor in
+                await chapter.go(to: .locator(place(0.6)), animated: false)
+                chapter.webView.evaluateJavaScript("for (const end = Date.now() + 4000; Date.now() < end;) {}")
+                let started = Date()
+                await chapter.go(to: edge, animated: false)
+                went = Date().timeIntervalSince(started)
+            }
+            wait(30) { went != nil }
+            XCTAssertLessThan(try XCTUnwrap(went, "the jump never returned"), 2, "the jump waited for the page")
+            wait(6) { false }
+            let scrollView = chapter.scrollView
+            let bottom = scrollView.contentSize.height - scrollView.bounds.height
+            XCTAssertGreaterThan(bottom, 10 * scrollView.bounds.height, "the chapter is too short")
+            if case .end = edge {
+                XCTAssertGreaterThan(scrollView.contentOffset.y, bottom - 1, "not at the chapter's end")
+            } else {
+                XCTAssertLessThan(scrollView.contentOffset.y, 1, "not at the chapter's start")
+            }
+        }
+    }
+
+    /// The chapter before is loaded beside the page at its end. Come to by a link to a heading it doesn't have, it shows
+    /// its start.
+    func testABrokenLinkIntoTheChapterBeforeShowsItsStart() throws {
+        for isLoaded in [false, true] {
+            let navigator = try open(at: place(0, in: 1), chapters: 2)
+            var jumped = false, went = false
+            navigator.spreadLoadChanged = { [weak navigator] load, event in
+                guard
+                    !jumped, event == (isLoaded ? .shown : .began), let view = navigator?.view,
+                    self.spreads(in: view).contains(where: { $0.webView === load.webView && $0.spread.first.link.href == "chapter0.html" })
+                else { return }
+                jumped = true
+                Task { @MainActor in
+                    while let navigator, navigator.isNavigating {
+                        try? await Task.sleep(nanoseconds: 10_000_000)
+                    }
+                    _ = await navigator?.go(to: anchor("missing"), options: .none)
+                    went = true
+                }
+            }
+            show(navigator)
+            wait(120) { went }
+            XCTAssertTrue(went, "the jump never returned")
+            wait(2) { false }
+            XCTAssertEqual(navigator.currentLocation?.href.string, "chapter0.html")
+            let chapter = try XCTUnwrap(spreads(in: navigator.view).first { $0.spread.first.link.href == "chapter0.html" })
+            XCTAssertGreaterThan(chapter.scrollView.contentSize.width, 20 * chapter.scrollView.bounds.width)
+            XCTAssertLessThan(chapter.scrollView.contentOffset.x, 1, "not at the chapter's start, loaded first: \(isLoaded)")
+        }
+    }
+
+    /// A chapter's own script can load it again. The jumps under way then go to the new load, and each returns.
+    func testAChapterThatLoadsAgainDuringAJumpGoesToTheJump() throws {
+        for (jump, expected) in [(place(0.8), 0.8), (anchor("missing"), 0.6)] {
+            let navigator = try open(at: place(0.6))
+            var loads = 0, went = false, isAgain = false
+            navigator.spreadLoadChanged = { _, event in if event == .loaded { loads += 1 } }
+            EPUBNavigatorViewController.reportsMoveAfterLoad = { [weak navigator] _, _, _ in
+                guard !isAgain, let navigator, let chapter = self.spread(in: navigator.view) else { return }
+                isAgain = true
+                chapter.webView.evaluateJavaScript("webkit.messageHandlers.spreadLoaded.postMessage({}); true")
+                Task { @MainActor in
+                    await chapter.go(to: .locator(jump), animated: false)
+                    went = true
+                }
+            }
+            show(navigator)
+            wait(120) { went && loads == 2 }
+            XCTAssertTrue(went, "the jump never returned")
+            XCTAssertEqual(loads, 2, "the chapter didn't load again")
+            wait(2) { false }
+            try assertPage(of: expected, in: navigator)
+        }
     }
 
     /// Sends the first chapter's view to its start once its load's move has been sent to the page and hasn't been
