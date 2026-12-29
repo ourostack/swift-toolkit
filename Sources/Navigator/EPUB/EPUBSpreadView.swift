@@ -856,7 +856,7 @@ extension EPUBSpreadView: WKScriptMessageHandler {
         if message.name == "spreadLoaded", !message.frameInfo.isMainFrame {
             return
         }
-        if message.name == "spreadLoadStarted", message.frameInfo.isMainFrame, isSpreadLoaded {
+        if message.name == "spreadLoadStarted", message.frameInfo.isMainFrame, isSpreadLoaded, !losesLoadMessages {
             spreadWillLoadAgain()
         }
         handler(message.body)
