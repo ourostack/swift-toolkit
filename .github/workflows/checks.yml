@@ -12,17 +12,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [ last, race, after, again ]
+        leg: [ last, race ]
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - name: The sources before
         if: matrix.leg == 'last'
-        run: git checkout 42475ce -- Sources
+        run: git checkout 42475ce810df2076c0115b3547741ded740409c1 -- Sources
       - name: The old test, saying what came first
         if: matrix.leg == 'race'
         run: |
-          git checkout 42475ce -- Sources Tests
+          git checkout 42475ce810df2076c0115b3547741ded740409c1 -- Sources Tests
           sed -i '' 's/^            jumped = true$/            jumped = true; print("RACE in view at the jump: \\(chapter.isInView)")/' Tests/NavigatorTests/EPUB/JumpDuringLoadTests.swift
           grep -n RACE Tests/NavigatorTests/EPUB/JumpDuringLoadTests.swift
       - name: Test
