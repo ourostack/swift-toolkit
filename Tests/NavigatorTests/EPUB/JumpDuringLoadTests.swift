@@ -234,7 +234,7 @@ final class JumpDuringLoadTests: XCTestCase {
             let chapter = try XCTUnwrap(spread(in: navigator.view), "no chapter on screen")
             Task { @MainActor in
                 await chapter.go(to: .locator(place(0.6)), animated: false)
-                chapter.webView.evaluateJavaScript("for (const end = Date.now() + 4000; Date.now() < end;) {}")
+                chapter.webView.evaluateJavaScript("for (const end = Date.now() + 4000; Date.now() < end;) {}", completionHandler: nil)
                 let started = Date()
                 await chapter.go(to: edge, animated: false)
                 went = Date().timeIntervalSince(started)
@@ -269,7 +269,7 @@ final class JumpDuringLoadTests: XCTestCase {
                     while let navigator, navigator.isNavigating {
                         try? await Task.sleep(nanoseconds: 10_000_000)
                     }
-                    _ = await navigator?.go(to: anchor("missing"), options: .none)
+                    _ = await navigator?.go(to: self.anchor("missing"), options: .none)
                     went = true
                 }
             }
@@ -293,7 +293,7 @@ final class JumpDuringLoadTests: XCTestCase {
             EPUBNavigatorViewController.reportsMoveAfterLoad = { [weak navigator] _, _, _ in
                 guard !isAgain, let navigator, let chapter = self.spread(in: navigator.view) else { return }
                 isAgain = true
-                chapter.webView.evaluateJavaScript("webkit.messageHandlers.spreadLoaded.postMessage({}); true")
+                chapter.webView.evaluateJavaScript("webkit.messageHandlers.spreadLoaded.postMessage({}); true", completionHandler: nil)
                 Task { @MainActor in
                     await chapter.go(to: .locator(jump), animated: false)
                     went = true
