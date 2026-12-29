@@ -38,8 +38,12 @@ final class JumpDuringLoadTests: XCTestCase {
         }
     }
 
+    private func spreads(in view: UIView) -> [EPUBReflowableSpreadView] {
+        (view as? EPUBReflowableSpreadView).map { [$0] } ?? view.subviews.flatMap { spreads(in: $0) }
+    }
+
     private func spread(in view: UIView) -> EPUBReflowableSpreadView? {
-        (view as? EPUBReflowableSpreadView) ?? view.subviews.lazy.compactMap { self.spread(in: $0) }.first
+        spreads(in: view).first
     }
 
     private func place(_ progression: Double, in chapter: Int = 0) -> Locator {
@@ -54,17 +58,22 @@ final class JumpDuringLoadTests: XCTestCase {
         Locator(href: AnyURL(string: "chapter0.html")!, mediaType: .xhtml, text: .init(highlight: text))
     }
 
-    /// Opens a book of long chapters, whose paragraphs have the ids `p0` to `p399`.
+    /// Opens a book of long chapters, whose paragraphs have the ids `p0` to `p399`, and a page to embed, `frame.html`.
     private func open(at location: Locator, scroll: Bool = false, chapters: Int = 1) throws -> EPUBNavigatorViewController {
         let text = (0 ..< 400).map { "<p id=\"p\($0)\">Paragraph number \($0). of a chapter long enough to jump in.</p>" }.joined()
         let page = "<!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Chapter</title></head><body>\(text)</body></html>"
         let urls = (0 ..< chapters).map { AnyURL(string: "chapter\($0).html")! }
+        let frame = SingleResourceContainer(
+            resource: DataResource(string: "<!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Frame</title></head><body><p>Embedded</p></body></html>"),
+            at: AnyURL(string: "frame.html")!
+        )
         let publication = Publication(
             manifest: Manifest(
                 metadata: Metadata(title: "Reflowable"),
-                readingOrder: urls.map { Link(href: $0.string, mediaType: .xhtml) }
+                readingOrder: urls.map { Link(href: $0.string, mediaType: .xhtml) },
+                resources: [Link(href: "frame.html", mediaType: .xhtml)]
             ),
-            container: CompositeContainer(urls.map { SingleResourceContainer(resource: DataResource(string: page), at: $0) })
+            container: CompositeContainer(urls.map { SingleResourceContainer(resource: DataResource(string: page), at: $0) } + [frame])
         )
         return try EPUBNavigatorViewController(
             publication: publication,
@@ -155,7 +164,7 @@ final class JumpDuringLoadTests: XCTestCase {
     /// The scripts run in a chapter's embedded frames too, and one that loaded late said the chapter had.
     func testAFrameThatLoadsAfterAJumpLeavesThePage() throws {
         let navigator = try jump([])
-        var went = false, loads = 0
+        var went = false, loads = 0, embedded: String?
         navigator.spreadLoadChanged = { _, event in if event == .loaded { loads += 1 } }
         Task { @MainActor in
             _ = await navigator.go(to: place(0.8), options: .none)
@@ -163,7 +172,8 @@ final class JumpDuringLoadTests: XCTestCase {
             (function () {
               const frame = document.createElement("iframe");
               frame.style.cssText = "position: absolute; width: 10px; height: 10px; left: 0; top: 0;";
-              frame.srcdoc = "<p>Embedded</p>";
+              frame.id = "embedded";
+              frame.src = "frame.html";
               document.body.appendChild(frame);
               return true;
             })();
@@ -173,6 +183,12 @@ final class JumpDuringLoadTests: XCTestCase {
         wait(30) { went }
         XCTAssertTrue(went, "the jump never returned")
         wait(3) { false }
+        Task { @MainActor in
+            let seen = await navigator.evaluateJavaScript("document.getElementById('embedded').contentDocument.body.textContent.trim()")
+            embedded = (try? seen.get()) as? String ?? "unread"
+        }
+        wait(10) { embedded != nil }
+        XCTAssertEqual(embedded, "Embedded", "the frame never loaded")
         XCTAssertEqual(loads, 0, "the frame's load was taken for the chapter's")
         try assertPage(of: 0.8, in: navigator)
     }
@@ -202,22 +218,26 @@ final class JumpDuringLoadTests: XCTestCase {
         XCTAssertLessThan(navigator.currentLocation?.locations.progression ?? 1, 0.05, "not at the chapter's start")
     }
 
-    /// Jumps to the first chapter's start once its load's move has been sent to the page and hasn't been answered. A
-    /// load to the end is one of the chapter before, turned back into.
+    /// Sends the first chapter's view to its start once its load's move has been sent to the page and hasn't been
+    /// answered. A load to the end is one of the chapter before, turned back into.
     private func jumpToTheStart(of navigator: EPUBNavigatorViewController, asTheLoadMovesTo expected: String) throws {
-        var jumped = false, went: Bool?, shown = false
+        var jumped = false, went = false, shown = false
         EPUBNavigatorViewController.reportsMoveAfterLoad = { [weak navigator] _, href, place in
-            guard href == "chapter0.html", place == expected, !jumped, let navigator else { return }
+            guard
+                href == "chapter0.html", place == expected, !jumped, let navigator,
+                let chapter = self.spreads(in: navigator.view).first(where: { $0.spread.first.link.href == href })
+            else { return }
             jumped = true
             Task { @MainActor in
-                went = await navigator.go(to: self.place(0), options: .none)
+                await chapter.go(to: .start, animated: false)
+                went = true
             }
         }
         navigator.spreadLoadChanged = { _, event in
             if event == .shown { shown = true }
         }
-        wait(120) { went != nil && shown }
-        XCTAssertEqual(went, true, "the jump was never taken")
+        wait(120) { went && shown }
+        XCTAssertTrue(went, "the jump never returned")
         XCTAssertTrue(shown, "the chapter never showed")
     }
 }
