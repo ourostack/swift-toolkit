@@ -435,9 +435,9 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// Whether the document stopped partway, as it loaded again. What it lacks may come with another load.
     private var isPartway = false
 
-    /// The last location the page gave no answer about, its document may be going, to load again, or that a document
-    /// stopped partway lacks.
-    private var unansweredLocation: PendingLocation?
+    /// The locations the page gave no answer about, its document may be going, to load again, or that a document
+    /// stopped partway lacks. A newer one gone to since drops them.
+    private var unansweredLocations: [PendingLocation] = []
 
     /// Whether the document has begun to load again and hasn't said it has loaded.
     private var isLoadingAgain = false
@@ -450,11 +450,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         moveRun += 1
         isMoving = true
         isLoadingAgain = true
-        if let unanswered = unansweredLocation {
-            unansweredLocation = nil
-            waitingLocations.append(unanswered)
-            waitingLocations.sort { $0.order < $1.order }
-        }
+        waitingLocations = (unansweredLocations + waitingLocations).sorted { $0.order < $1.order }
+        unansweredLocations.removeAll()
     }
 
     override func spreadDidFailToLoad() {
@@ -542,11 +539,11 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             guard run == moveRun else { break }
             if found == true {
                 lastLocation = next.location
-                if let unanswered = unansweredLocation, unanswered.order < next.order { unansweredLocation = nil }
+                unansweredLocations.removeAll { $0.order < next.order }
             }
             if waitingLocations.last?.order == waiting?.order, found == true || waiting == nil { break }
             if found != true, let waiting {
-                if found == nil || isPartway { unansweredLocation = waiting }
+                if found == nil || isPartway { unansweredLocations.append(waiting) }
                 waitingLocations.removeAll { $0.order == waiting.order }
             }
         }

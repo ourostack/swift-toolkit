@@ -106,6 +106,10 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 
     private var spreadLoadTask: Task<Void, Never>?
 
+    /// Whether the spread's script has ever said it had loaded: a document that begins after that is another load.
+    /// `isSpreadLoaded` comes later, with the task that takes the load in.
+    private var hasSaidItLoaded = false
+
     required init(
         viewModel: EPUBNavigatorViewModel,
         spread: EPUBSpread,
@@ -590,8 +594,11 @@ class EPUBSpreadView: UIView, Loggable, PageView {
             trace("spread \(spread.first.link.href) lost its load messages (losesSpreadLoadMessages)")
             return
         }
+        hasSaidItLoaded = true
         spreadLoadTask?.cancel()
         spreadLoadTask = Task { @MainActor in
+            // Another load began before this task did.
+            guard !Task.isCancelled else { return }
             isSpreadLoaded = true
             loadDid(.loaded)
             applySettings()
@@ -867,7 +874,7 @@ extension EPUBSpreadView: WKScriptMessageHandler {
         if message.name == "spreadLoaded", !message.frameInfo.isMainFrame {
             return
         }
-        if message.name == "spreadLoadStarted", message.frameInfo.isMainFrame, isSpreadLoaded, !losesLoadMessages {
+        if message.name == "spreadLoadStarted", message.frameInfo.isMainFrame, hasSaidItLoaded {
             spreadWillLoadAgain()
         }
         handler(message.body)
