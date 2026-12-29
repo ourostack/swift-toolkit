@@ -843,6 +843,11 @@ extension EPUBSpreadView: WKScriptMessageHandler {
         guard !awaitsOwnCommit, let handler = JSMessages[message.name] else {
             return
         }
+        // The scripts run in the resource's embedded frames too. One that loads late isn't the spread loading again,
+        // which would take the page back to where it was opened.
+        if message.name == "spreadLoaded", !message.frameInfo.isMainFrame {
+            return
+        }
         handler(message.body)
     }
 }

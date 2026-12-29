@@ -24,6 +24,7 @@ final class JumpDuringLoadTests: XCTestCase {
     }
 
     override func tearDown() {
+        EPUBNavigatorViewController.reportsMoveAfterLoad = nil
         window?.isHidden = true
         window = nil
         super.tearDown()
@@ -41,46 +42,182 @@ final class JumpDuringLoadTests: XCTestCase {
         (view as? EPUBReflowableSpreadView) ?? view.subviews.lazy.compactMap { self.spread(in: $0) }.first
     }
 
-    private func place(_ progression: Double) -> Locator {
-        Locator(href: AnyURL(string: "chapter.html")!, mediaType: .xhtml, locations: .init(progression: progression))
+    private func place(_ progression: Double, in chapter: Int = 0) -> Locator {
+        Locator(href: AnyURL(string: "chapter\(chapter).html")!, mediaType: .xhtml, locations: .init(progression: progression))
     }
 
-    func testAJumpAsAChapterLoadsIsWhereItEnds() throws {
-        let words = (0 ..< 400).map { "<p>Paragraph \($0) of a chapter long enough to jump in.</p>" }.joined()
-        let page = "<!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Chapter</title></head><body>\(words)</body></html>"
+    private func anchor(_ id: String) -> Locator {
+        Locator(href: AnyURL(string: "chapter0.html")!, mediaType: .xhtml, locations: .init(fragments: [id]))
+    }
+
+    private func words(_ text: String) -> Locator {
+        Locator(href: AnyURL(string: "chapter0.html")!, mediaType: .xhtml, text: .init(highlight: text))
+    }
+
+    /// Opens a book of long chapters, whose paragraphs have the ids `p0` to `p399`.
+    private func open(at location: Locator, scroll: Bool = false, chapters: Int = 1) throws -> EPUBNavigatorViewController {
+        let text = (0 ..< 400).map { "<p id=\"p\($0)\">Paragraph number \($0). of a chapter long enough to jump in.</p>" }.joined()
+        let page = "<!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Chapter</title></head><body>\(text)</body></html>"
+        let urls = (0 ..< chapters).map { AnyURL(string: "chapter\($0).html")! }
         let publication = Publication(
             manifest: Manifest(
                 metadata: Metadata(title: "Reflowable"),
-                readingOrder: [Link(href: "chapter.html", mediaType: .xhtml)]
+                readingOrder: urls.map { Link(href: $0.string, mediaType: .xhtml) }
             ),
-            container: SingleResourceContainer(resource: DataResource(string: page), at: AnyURL(string: "chapter.html")!)
+            container: CompositeContainer(urls.map { SingleResourceContainer(resource: DataResource(string: page), at: $0) })
         )
-        let navigator = try EPUBNavigatorViewController(
+        return try EPUBNavigatorViewController(
             publication: publication,
-            initialLocation: place(0.2),
-            config: .init(preferences: EPUBPreferences(scroll: false, verticalText: false))
+            initialLocation: location,
+            config: .init(preferences: EPUBPreferences(scroll: scroll, verticalText: false))
         )
-        var jumped = false, went: Bool?, shown = false
-        navigator.spreadLoadChanged = { [weak navigator] _, event in
-            if event == .shown { shown = true }
-            guard event == .loaded, !jumped, let navigator else { return }
-            jumped = true
-            Task { @MainActor in went = await navigator.go(to: self.place(0.8), options: .none) }
-        }
+    }
+
+    private func show(_ navigator: EPUBNavigatorViewController) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
         window.rootViewController = navigator
         window.isHidden = false
         self.window = window
+    }
 
+    /// Opens a chapter at 0.2, or `opening`, makes `jumps` as it says it has loaded, and answers once all are over. They
+    /// go to the chapter's view: the navigator refuses a jump made during another.
+    private func jump(_ jumps: [Locator], from opening: Double = 0.2) throws -> EPUBNavigatorViewController {
+        let navigator = try open(at: place(opening))
+        var jumped = false, over = 0, shown = false
+        navigator.spreadLoadChanged = { [weak navigator] _, event in
+            if event == .shown { shown = true }
+            guard event == .loaded, !jumped, let navigator, let chapter = self.spread(in: navigator.view) else { return }
+            jumped = true
+            for jump in jumps {
+                Task { @MainActor in
+                    await chapter.go(to: .locator(jump), animated: false)
+                    over += 1
+                }
+            }
+        }
+        show(navigator)
+        wait(120) { over == jumps.count && shown }
+        XCTAssertEqual(over, jumps.count, "a jump never returned")
+        XCTAssertTrue(shown, "the chapter never showed")
+        wait(1) { false }
+        return navigator
+    }
+
+    private func assertPage(
+        of progression: Double,
+        in navigator: EPUBNavigatorViewController,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let scrollView = try XCTUnwrap(spread(in: navigator.view), "no chapter on screen", file: file, line: line).scrollView
+        let width = scrollView.bounds.width, target = progression * scrollView.contentSize.width
+        XCTAssertGreaterThan(scrollView.contentSize.width, 20 * width, "the chapter has too few pages", file: file, line: line)
+        XCTAssertLessThan(abs(scrollView.contentOffset.x - target), width + 1,
+                          "at \(scrollView.contentOffset.x) of \(scrollView.contentSize.width) pt, not on the page of \(progression)",
+                          file: file, line: line)
+    }
+
+    func testAJumpAsAChapterLoadsIsWhereItEnds() throws {
+        try assertPage(of: 0.8, in: jump([place(0.8)]))
+    }
+
+    func testTheLastOfTwoJumpsAsAChapterLoadsIsWhereItEnds() throws {
+        try assertPage(of: 0.5, in: jump([place(0.8), place(0.5)]))
+    }
+
+    func testAJumpToAHeadingAsAChapterLoadsIsWhereItEnds() throws {
+        try assertPage(of: 0.8, in: jump([anchor("p320")]))
+    }
+
+    func testAJumpToWordsAsAChapterLoadsIsWhereItEnds() throws {
+        try assertPage(of: 0.8, in: jump([words("Paragraph number 320.")]))
+    }
+
+    func testAJumpToAMissingHeadingAsAChapterLoadsKeepsThePlace() throws {
+        try assertPage(of: 0.6, in: jump([anchor("missing")], from: 0.6))
+    }
+
+    func testAJumpToMissingWordsAsAChapterLoadsKeepsThePlace() throws {
+        try assertPage(of: 0.6, in: jump([words("no such words")], from: 0.6))
+    }
+
+    func testAMissingHeadingAfterAJumpAsAChapterLoadsKeepsTheJump() throws {
+        try assertPage(of: 0.8, in: jump([place(0.8), anchor("missing")]))
+    }
+
+    func testAHeadingIsNotTheStart() {
+        XCTAssertFalse(PageLocation.locator(anchor("p320")).isStart)
+        XCTAssertFalse(PageLocation.locator(words("Paragraph")).isStart)
+        XCTAssertTrue(PageLocation.locator(place(0)).isStart)
+    }
+
+    /// The scripts run in a chapter's embedded frames too, and one that loaded late said the chapter had.
+    func testAFrameThatLoadsAfterAJumpLeavesThePage() throws {
+        let navigator = try jump([])
+        var went = false, loads = 0
+        navigator.spreadLoadChanged = { _, event in if event == .loaded { loads += 1 } }
+        Task { @MainActor in
+            _ = await navigator.go(to: place(0.8), options: .none)
+            _ = await navigator.evaluateJavaScript("""
+            (function () {
+              const frame = document.createElement("iframe");
+              frame.style.cssText = "position: absolute; width: 10px; height: 10px; left: 0; top: 0;";
+              frame.srcdoc = "<p>Embedded</p>";
+              document.body.appendChild(frame);
+              return true;
+            })();
+            """)
+            went = true
+        }
+        wait(30) { went }
+        XCTAssertTrue(went, "the jump never returned")
+        wait(3) { false }
+        XCTAssertEqual(loads, 0, "the frame's load was taken for the chapter's")
+        try assertPage(of: 0.8, in: navigator)
+    }
+
+    /// In scroll mode a move to the start sets the scroll view itself, beside the page's script. Made as the load's move
+    /// was on its way, it went first.
+    func testAJumpToTheStartAsTheLoadMovesIsWhereItEndsInScrollMode() throws {
+        let navigator = try open(at: place(0.6), scroll: true)
+        show(navigator)
+        try jumpToTheStart(of: navigator, asTheLoadMovesTo: "chapter0.html @0.6")
+        wait(1) { false }
+        let scrollView = try XCTUnwrap(spread(in: navigator.view), "no chapter on screen").scrollView
+        XCTAssertGreaterThan(scrollView.contentSize.height, 10 * scrollView.bounds.height, "the chapter is too short")
+        XCTAssertLessThan(scrollView.contentOffset.y, 1, "not at the chapter's start")
+    }
+
+    /// A load that goes to the chapter's end keeps the page there while it is laid out, unless he has moved on.
+    func testAJumpToTheStartAsTheLoadMovesToTheEndIsWhereItEnds() throws {
+        let navigator = try open(at: place(0, in: 1), chapters: 2)
+        show(navigator)
+        wait(120) { navigator.spreadLoads.contains(where: \.isLoaded) && !navigator.isNavigating }
+        wait(1) { false }
+        Task { @MainActor in await navigator.goBackward(options: .none) }
+        try jumpToTheStart(of: navigator, asTheLoadMovesTo: "end")
+        wait(EPUBReflowableSpreadView.endHoldLimit + 1) { false }
+        XCTAssertEqual(navigator.currentLocation?.href.string, "chapter0.html")
+        XCTAssertLessThan(navigator.currentLocation?.locations.progression ?? 1, 0.05, "not at the chapter's start")
+    }
+
+    /// Jumps to the first chapter's start once its load's move has been sent to the page and hasn't been answered. A
+    /// load to the end is one of the chapter before, turned back into.
+    private func jumpToTheStart(of navigator: EPUBNavigatorViewController, asTheLoadMovesTo expected: String) throws {
+        var jumped = false, went: Bool?, shown = false
+        EPUBNavigatorViewController.reportsMoveAfterLoad = { [weak navigator] _, href, place in
+            guard href == "chapter0.html", place == expected, !jumped, let navigator else { return }
+            jumped = true
+            Task { @MainActor in
+                went = await navigator.go(to: self.place(0), options: .none)
+            }
+        }
+        navigator.spreadLoadChanged = { _, event in
+            if event == .shown { shown = true }
+        }
         wait(120) { went != nil && shown }
         XCTAssertEqual(went, true, "the jump was never taken")
         XCTAssertTrue(shown, "the chapter never showed")
-        wait(1) { false }
-
-        let scrollView = try XCTUnwrap(spread(in: navigator.view), "no chapter on screen").scrollView
-        let width = scrollView.bounds.width, target = 0.8 * scrollView.contentSize.width
-        XCTAssertGreaterThan(scrollView.contentSize.width, 20 * width, "the chapter has too few pages")
-        XCTAssertLessThan(abs(scrollView.contentOffset.x - target), width + 1,
-                          "at \(scrollView.contentOffset.x) of \(scrollView.contentSize.width) pt, not on the jump's page")
     }
 }
