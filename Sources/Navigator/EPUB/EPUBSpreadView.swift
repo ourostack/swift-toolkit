@@ -599,9 +599,20 @@ class EPUBSpreadView: UIView, Loggable, PageView {
             // The document loaded again meanwhile, and that load shows it, once it has moved.
             guard !Task.isCancelled else { return }
             await delegate?.spreadViewDidLoad(self)
+            guard !Task.isCancelled else { return }
             onSpreadLoadedCallbacks.complete()
             showSpread()
         }
+    }
+
+    /// The load under way doesn't show the spread: a newer one will.
+    func dropLoad() {
+        spreadLoadTask?.cancel()
+    }
+
+    /// The document stopped partway and won't say it has loaded: what there is of it is the spread.
+    func loadStoppedPartway() {
+        spreadDidLoad([:])
     }
 
     /// To be overriden to customize the behavior after the spread is loaded.

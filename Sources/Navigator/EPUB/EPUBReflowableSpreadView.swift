@@ -432,7 +432,11 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
 
     private var locationsAsked = 0
 
-    /// The last location the page gave no answer about: its document may be going, to load again.
+    /// Whether the document stopped partway, as it loaded again. What it lacks may come with another load.
+    private var isPartway = false
+
+    /// The last location the page gave no answer about, its document may be going, to load again, or that a document
+    /// stopped partway lacks.
     private var unansweredLocation: PendingLocation?
 
     /// Whether the document has begun to load again and hasn't said it has loaded.
@@ -440,6 +444,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
 
     /// The locations asked for from now on, and one whose move was cut short, wait for the new load.
     override func spreadWillLoadAgain() {
+        dropLoad()
+        isPartway = false
         endHold(stop: "a new load")
         moveRun += 1
         isMoving = true
@@ -452,10 +458,9 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     }
 
     override func spreadDidFailToLoad() {
-        guard isLoadingAgain else { return }
-        isLoadingAgain = false
-        isMoving = false
-        didCompleteGoTo()
+        guard isLoadingAgain, !isCleared else { return }
+        isPartway = true
+        loadStoppedPartway()
     }
 
     /// Whether `goToWaitingLocations` is under way, or about to be, in a document just loaded.
@@ -541,7 +546,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             }
             if waitingLocations.last?.order == waiting?.order, found == true || waiting == nil { break }
             if found != true, let waiting {
-                if found == nil { unansweredLocation = waiting }
+                if found == nil || isPartway { unansweredLocation = waiting }
                 waitingLocations.removeAll { $0.order == waiting.order }
             }
         }
