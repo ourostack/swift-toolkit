@@ -18,7 +18,7 @@ jobs:
         with: { fetch-depth: 0 }
       - name: The sources before
         if: matrix.leg == 'before'
-        run: git checkout 6593792 -- Sources
+        run: git checkout 615895c -- Sources
       - name: Test
         continue-on-error: true
         run: |
