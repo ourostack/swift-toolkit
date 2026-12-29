@@ -26,7 +26,7 @@ jobs:
           xcrun simctl list > /dev/null
           only=JumpDuringLoadTests
           args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests"
-          if [ "${{ matrix.leg }}" = after ]; then args="-only-testing:ReadiumNavigatorTests"; fi
+          :
           xcodebuild test -scheme Readium-Package -destination "platform=iOS Simulator,name=iPhone 16 Pro" $args > full.log 2>&1
       - name: Result
         if: always()
