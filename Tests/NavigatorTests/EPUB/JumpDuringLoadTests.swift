@@ -67,12 +67,13 @@ final class JumpDuringLoadTests: XCTestCase {
 
     /// Opens a book of long chapters, whose paragraphs have the ids `p0` to `p399`, and a page to embed, `frame.html`.
     /// `serves` is awaited before a chapter is served. With `held`, a chapter reloaded by `reloadHeld` is read in to `p200`
-    /// and stops there until the gate opens.
+    /// and stops there until the gate opens. `isHeldAtOnce`: so is the chapter as it is opened.
     private func open(
         at location: Locator,
         scroll: Bool = false,
         chapters: Int = 1,
         held: Gate? = nil,
+        isHeldAtOnce: Bool = false,
         serves: @escaping (AnyURL) async -> Void = { _ in }
     ) throws -> EPUBNavigatorViewController {
         // A script is waited for where it stands. The base makes the reloaded page's another file, so none is cached.
@@ -91,7 +92,7 @@ final class JumpDuringLoadTests: XCTestCase {
         )
         let scripts = ["held.js", "again/held.js"].map { path in
             SingleResourceContainer(resource: DataResource {
-                while path != "held.js", await held?.isOpen == false { try? await Task.sleep(nanoseconds: 10_000_000) }
+                while isHeldAtOnce || path != "held.js", await held?.isOpen == false { try? await Task.sleep(nanoseconds: 10_000_000) }
                 return .success(Data("true;".utf8))
             }, at: AnyURL(string: path)!)
         }
@@ -409,12 +410,93 @@ final class JumpDuringLoadTests: XCTestCase {
         let chapter = try XCTUnwrap(spread(in: navigator.view), "no chapter on screen")
         XCTAssertEqual(ask("document.getElementById('p320') !== null", chapter) as? Bool, true)
         chapter.webView.evaluateJavaScript("window.name = 'again'; location.reload(); true", completionHandler: nil)
+        waitUntilPartlyRead(chapter)
+        return (navigator, chapter)
+    }
+
+    private func waitUntilPartlyRead(_ chapter: EPUBReflowableSpreadView) {
         let end = Date().addingTimeInterval(30)
         while Date() < end, ask("document.getElementById('p200') !== null && document.getElementById('p320') === null", chapter) as? Bool != true {
             wait(0.02) { false }
         }
         XCTAssertLessThan(Date(), end, "the chapter isn't partly read in")
-        return (navigator, chapter)
+    }
+
+    /// The page says it has loaded and that another load began, and both are heard one right after the other.
+    private func sayLoadedThenLoading(_ chapter: EPUBReflowableSpreadView) {
+        chapter.webView.evaluateJavaScript(
+            "webkit.messageHandlers.spreadLoaded.postMessage({}); webkit.messageHandlers.spreadLoadStarted.postMessage({}); true",
+            completionHandler: nil
+        )
+        Thread.sleep(forTimeInterval: 0.5)
+    }
+
+    /// A load that another overtakes at once does nothing: the half-read page isn't shown.
+    func testALoadOvertakenAtOnceDoesNotShowTheChapter() throws {
+        let gate = Gate(isOpen: false)
+        let navigator = try open(at: place(0.6), held: gate, isHeldAtOnce: true)
+        var isShown = false
+        navigator.spreadLoadChanged = { _, event in if event == .shown { isShown = true } }
+        show(navigator)
+        wait(60) { self.spread(in: navigator.view) != nil }
+        let chapter = try XCTUnwrap(spread(in: navigator.view), "no chapter on screen")
+        waitUntilPartlyRead(chapter)
+        sayLoadedThenLoading(chapter)
+        wait(2) { false }
+        XCTAssertFalse(isShown, "shown half read")
+        gate.isOpen = true
+        wait(60) { isShown && !navigator.isNavigating }
+        XCTAssertTrue(isShown, "the chapter never showed")
+        wait(1) { false }
+        try assertPage(of: 0.6, in: navigator)
+    }
+
+    /// Nor does it look for a jump that waits for the new load.
+    func testALoadOvertakenAtOnceLeavesTheJumpToTheNext() throws {
+        let gate = Gate(isOpen: false)
+        let (navigator, chapter) = try reloadHeld(from: 0.2, by: gate)
+        var went = false
+        Task { @MainActor in
+            await chapter.go(to: .locator(anchor("p320")), animated: false)
+            went = true
+        }
+        wait(0.3) { false }
+        sayLoadedThenLoading(chapter)
+        wait(2) { false }
+        XCTAssertFalse(went, "the jump returned before the chapter was read in")
+        gate.isOpen = true
+        wait(60) { went }
+        XCTAssertTrue(went, "the jump never returned")
+        wait(1) { false }
+        try assertPage(of: 0.8, in: navigator)
+    }
+
+    /// Two jumps wait as a reload stops partway, before either's heading. The next load goes to the last one it has.
+    func testTheLastOfTwoJumpsAStoppedReloadLacksIsWhereTheNextGoes() throws {
+        for (last, expected) in [("p350", 0.875), ("missing", 0.8)] {
+            let gate = Gate(isOpen: false)
+            let (navigator, chapter) = try reloadHeld(from: 0.2, by: gate)
+            var went = 0
+            for id in ["p320", last] {
+                Task { @MainActor in
+                    await chapter.go(to: .locator(anchor(id)), animated: false)
+                    went += 1
+                }
+                wait(0.2) { false }
+            }
+            chapter.webView.evaluateJavaScript("window.stop(); true", completionHandler: nil)
+            wait(30) { went == 2 }
+            XCTAssertEqual(went, 2, "a jump never returned")
+            wait(1) { false }
+            gate.isOpen = true
+            var isShown = false
+            navigator.spreadLoadChanged = { _, event in if event == .shown { isShown = true } }
+            chapter.webView.evaluateJavaScript("location.reload(); true", completionHandler: nil)
+            wait(60) { isShown }
+            XCTAssertTrue(isShown, "the chapter didn't load again")
+            wait(1) { false }
+            try assertPage(of: expected, in: navigator)
+        }
     }
 
     /// The new load is slow: the one before doesn't show the chapter at its start meanwhile, whether it had moved or not.
