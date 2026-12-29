@@ -596,6 +596,8 @@ class EPUBSpreadView: UIView, Loggable, PageView {
             loadDid(.loaded)
             applySettings()
             await spreadDidLoad()
+            // The document loaded again meanwhile, and that load shows it, once it has moved.
+            guard !Task.isCancelled else { return }
             await delegate?.spreadViewDidLoad(self)
             onSpreadLoadedCallbacks.complete()
             showSpread()
@@ -604,6 +606,12 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 
     /// To be overriden to customize the behavior after the spread is loaded.
     func spreadDidLoad() async {}
+
+    /// Called when the document of a loaded spread begins to load again (a script of its own can reload it).
+    func spreadWillLoadAgain() {}
+
+    /// Called when the spread's document stopped loading with an error.
+    func spreadDidFailToLoad() {}
 
     /// Tells the delegate the spread's load moved on. Nothing more is told once the spread is cleared.
     func loadDid(_ event: EPUBNavigatorViewController.SpreadLoadEvent) {
@@ -848,6 +856,9 @@ extension EPUBSpreadView: WKScriptMessageHandler {
         if message.name == "spreadLoaded", !message.frameInfo.isMainFrame {
             return
         }
+        if message.name == "spreadLoadStarted", message.frameInfo.isMainFrame, isSpreadLoaded {
+            spreadWillLoadAgain()
+        }
         handler(message.body)
     }
 }
@@ -855,6 +866,7 @@ extension EPUBSpreadView: WKScriptMessageHandler {
 extension EPUBSpreadView: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         log(.error, error)
+        spreadDidFailToLoad()
         if navigation === ownLoad { loadDid(.failed) }
     }
 
