@@ -164,6 +164,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         moveRun += 1
         let run = moveRun
         isMoving = true
+        isLoadingAgain = false
         waitedForNativeSize = false
         let link = spread.first.link
         if let linkJSON = try? link.jsonString() {
@@ -411,7 +412,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     }
 
     private struct PendingLocation {
-        let id = UUID()
+        /// Its place among the locations asked for.
+        let order: Int
         var location: PageLocation
         var animated: Bool
     }
@@ -422,6 +424,39 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// The locations asked for while the document loads or another move is under way, oldest first. The last wins, and
     /// one that isn't in the resource leaves the one before it to win.
     private var waitingLocations: [PendingLocation] = []
+
+    private func addWaiting(_ location: PageLocation, animated: Bool) {
+        locationsAsked += 1
+        waitingLocations.append(PendingLocation(order: locationsAsked, location: location, animated: animated))
+    }
+
+    private var locationsAsked = 0
+
+    /// The last location the page gave no answer about: its document may be going, to load again.
+    private var unansweredLocation: PendingLocation?
+
+    /// Whether the document has begun to load again and hasn't said it has loaded.
+    private var isLoadingAgain = false
+
+    /// The locations asked for from now on, and one whose move was cut short, wait for the new load.
+    override func spreadWillLoadAgain() {
+        endHold(stop: "a new load")
+        moveRun += 1
+        isMoving = true
+        isLoadingAgain = true
+        if let unanswered = unansweredLocation {
+            unansweredLocation = nil
+            waitingLocations.append(unanswered)
+            waitingLocations.sort { $0.order < $1.order }
+        }
+    }
+
+    override func spreadDidFailToLoad() {
+        guard isLoadingAgain else { return }
+        isLoadingAgain = false
+        isMoving = false
+        didCompleteGoTo()
+    }
 
     /// Whether `goToWaitingLocations` is under way, or about to be, in a document just loaded.
     private var isMoving = false
@@ -450,9 +485,9 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         // isn't in it, it shows its start.
         if isArriving {
             isArriving = false
-            waitingLocations.append(PendingLocation(location: .start, animated: false))
+            addWaiting(.start, animated: false)
         }
-        waitingLocations.append(PendingLocation(location: location, animated: animated))
+        addWaiting(location, animated: animated)
         // Moving waits until the document is loaded and laid out. Made at once in a loaded document whose load hasn't
         // moved yet, this move would be undone by the load's, to an earlier place (anyhoo#1608).
         guard isSpreadLoaded, !isMoving else {
@@ -472,7 +507,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     private func goToWaitingLocations(afterLoad: Bool, run: Int) async -> PageLocation? {
         while run == moveRun, !isCleared {
             let waiting = waitingLocations.last
-            guard let next = waiting ?? (afterLoad ? PendingLocation(location: lastLocation, animated: false) : nil) else {
+            guard let next = waiting ?? (afterLoad ? PendingLocation(order: 0, location: lastLocation, animated: false) : nil) else {
                 break
             }
 
@@ -485,7 +520,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
                 if !settled {
                     log(.info, "a move goes before the scroll view has the page's size, in \(spread.first.link.href)")
                 }
-                guard waitingLocations.last?.id == waiting?.id else { continue }
+                guard waitingLocations.last?.order == waiting?.order else { continue }
             }
 
             let place = next.location.testDescription
@@ -500,9 +535,15 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
 
             let found = await move(to: next.location, animated: next.animated, named: afterLoad ? "the load's move to \(place)" : "a move to \(place)")
             guard run == moveRun else { break }
-            if found { lastLocation = next.location }
-            if waitingLocations.last?.id == waiting?.id, found || waiting == nil { break }
-            if !found, let waiting { waitingLocations.removeAll { $0.id == waiting.id } }
+            if found == true {
+                lastLocation = next.location
+                if let unanswered = unansweredLocation, unanswered.order < next.order { unansweredLocation = nil }
+            }
+            if waitingLocations.last?.order == waiting?.order, found == true || waiting == nil { break }
+            if found != true, let waiting {
+                if found == nil { unansweredLocation = waiting }
+                waitingLocations.removeAll { $0.order == waiting.order }
+            }
         }
 
         guard run == moveRun else { return nil }
@@ -512,8 +553,9 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         return lastLocation
     }
 
-    /// Moves the loaded page, with the name `reportsNativeScroll` gives the move. False if the location isn't in it.
-    private func move(to location: PageLocation, animated: Bool, named name: String) async -> Bool {
+    /// Moves the loaded page, with the name `reportsNativeScroll` gives the move. False if the location isn't in it,
+    /// nil if the page didn't say.
+    private func move(to location: PageLocation, animated: Bool, named name: String) async -> Bool? {
         if endHolding != nil { endHold(stop: "a move") }
         placeChanges += 1
         nativeScroll.moveStarted(name)
@@ -641,7 +683,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     }
 
     @discardableResult
-    private func go(to locator: Locator, animated: Bool) async -> Bool {
+    private func go(to locator: Locator, animated: Bool) async -> Bool? {
         if !["", "#"].contains(locator.href.string) {
             guard
                 let index = viewModel.readingOrder.firstIndexWithHREF(locator.href),
@@ -743,7 +785,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
 
     /// Scrolls at the tag with ID `tagID`.
     @discardableResult
-    private func scroll(toTagID tagID: String, animated: Bool) async -> Bool {
+    private func scroll(toTagID tagID: String, animated: Bool) async -> Bool? {
         scriptScrolled = true
         let result = await evaluateScript("readium.scrollToId(\'\(tagID)\', \(animated));")
         switch result {
@@ -751,13 +793,13 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             return (value as? Bool) ?? false
         case let .failure(error):
             log(.error, error)
-            return false
+            return nil
         }
     }
 
     /// Scrolls at the snippet matching the given text context.
     @discardableResult
-    private func scroll(toLocator locator: Locator, animated: Bool) async -> Bool {
+    private func scroll(toLocator locator: Locator, animated: Bool) async -> Bool? {
         guard let json = try? locator.jsonString() else {
             return false
         }
@@ -768,7 +810,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             return (value as? Bool) ?? false
         case let .failure(error):
             log(.error, error)
-            return false
+            return nil
         }
     }
 
