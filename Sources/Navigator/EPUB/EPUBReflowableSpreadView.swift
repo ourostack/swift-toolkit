@@ -160,6 +160,9 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     }
 
     override func spreadDidLoad() async {
+        loadRun += 1
+        let run = loadRun
+        owesLoadMove = true
         let link = spread.first.link
         if let linkJSON = try? link.jsonString() {
             await evaluateScript("readium.link = \(linkJSON);")
@@ -193,7 +196,9 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         }
 
         let location = pendingLocation
-        await go(to: location.location, animated: location.animated, named: "the load's move to \(location.location.testDescription)")
+        // A load that began again meanwhile still has its own move to make.
+        if run == loadRun { owesLoadMove = false }
+        await move(to: location.location, animated: location.animated, named: "the load's move to \(location.location.testDescription)")
         if case .end = location.location { holdEndThroughLateLayout() }
         nativeScroll.loadEnded(at: Date())
 
@@ -430,21 +435,26 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// Location to scroll to in the resource once the page is loaded.
     private var pendingLocation: PendingLocation = .init(location: .start, animated: false)
 
-    override func go(to location: PageLocation, animated: Bool) async {
-        await go(to: location, animated: animated, named: "a move to \(location.testDescription)")
-    }
+    /// The document is loaded, and `spreadDidLoad` hasn't moved to `pendingLocation` yet.
+    private var owesLoadMove = false
+    private var loadRun = 0
 
-    /// `go(to:animated:)`, with the name `reportsNativeScroll` gives the move.
-    private func go(to location: PageLocation, animated: Bool, named name: String) async {
+    override func go(to location: PageLocation, animated: Bool) async {
         if endHolding != nil { endHold(stop: "a move") }
-        guard isSpreadLoaded else {
-            // Delays moving to the location until the document is loaded.
+        guard isSpreadLoaded, !owesLoadMove else {
+            // Delays moving to the location until the document is loaded and laid out. Made at once in a loaded document
+            // whose load hasn't moved yet, this move would be undone by the load's, to an earlier place (anyhoo#1608).
             pendingLocation = PendingLocation(location: location, animated: animated)
 
             await waitGoToCompletion()
             return
         }
+        await move(to: location, animated: animated, named: "a move to \(location.testDescription)")
+    }
 
+    /// Moves the loaded page, with the name `reportsNativeScroll` gives the move.
+    private func move(to location: PageLocation, animated: Bool, named name: String) async {
+        if endHolding != nil { endHold(stop: "a move") }
         nativeScroll.moveStarted(name)
         switch location {
         case let .locator(locator):
