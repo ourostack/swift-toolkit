@@ -164,15 +164,16 @@ final class JumpDuringLoadTests: XCTestCase {
     /// The scripts run in a chapter's embedded frames too, and one that loaded late said the chapter had.
     func testAFrameThatLoadsAfterAJumpLeavesThePage() throws {
         let navigator = try jump([])
-        var went = false, loads = 0, embedded: String?
+        var went = false, loads = 0, drew: Bool?
         navigator.spreadLoadChanged = { _, event in if event == .loaded { loads += 1 } }
         Task { @MainActor in
             _ = await navigator.go(to: place(0.8), options: .none)
             _ = await navigator.evaluateJavaScript("""
             (function () {
               const frame = document.createElement("iframe");
-              frame.style.cssText = "position: absolute; width: 10px; height: 10px; left: 0; top: 0;";
-              frame.id = "embedded";
+              frame.style.cssText = "position: fixed; width: 100px; height: 100px; left: 0; top: 0;";
+              // Its script tells of its load in its first animation frame, which WebKit runs only with it in view.
+              frame.onload = () => frame.contentWindow.requestAnimationFrame(() => { window.embeddedDrew = true; });
               frame.src = "frame.html";
               document.body.appendChild(frame);
               return true;
@@ -184,11 +185,11 @@ final class JumpDuringLoadTests: XCTestCase {
         XCTAssertTrue(went, "the jump never returned")
         wait(3) { false }
         Task { @MainActor in
-            let seen = await navigator.evaluateJavaScript("document.getElementById('embedded').contentDocument.body.textContent.trim()")
-            embedded = (try? seen.get()) as? String ?? "unread"
+            let seen = await navigator.evaluateJavaScript("window.embeddedDrew === true")
+            drew = (try? seen.get()) as? Bool ?? false
         }
-        wait(10) { embedded != nil }
-        XCTAssertEqual(embedded, "Embedded", "the frame never loaded")
+        wait(10) { drew != nil }
+        XCTAssertEqual(drew, true, "the frame never loaded")
         XCTAssertEqual(loads, 0, "the frame's load was taken for the chapter's")
         try assertPage(of: 0.8, in: navigator)
     }
