@@ -232,7 +232,8 @@ final class AnimatedTurnTests: XCTestCase {
         for forward in [true, false] {
             delegate.opened = false
             let navigator = try show(paragraphs: 1, 400, 1)
-            wait(120) { delegate.opened && !navigator.isNavigating }
+            // The navigator of the pass before can still report its place to the same delegate.
+            wait(120) { delegate.opened && !navigator.isNavigating && shownSpread(in: navigator.view)?.isSpreadLoaded == true }
             XCTAssertEqual(shownSpread(in: navigator.view)?.spread.first.link.href, "chapter0.html")
             EPUBNavigatorViewController.losesSpreadLoadMessages = { _, _ in true }
             defer { EPUBNavigatorViewController.losesSpreadLoadMessages = nil }
