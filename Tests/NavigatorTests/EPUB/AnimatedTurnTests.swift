@@ -149,11 +149,17 @@ final class AnimatedTurnTests: XCTestCase {
         let width = scrollView.bounds.width
         var ended = false
         Task { @MainActor in
+            var trace = "RACE"
             for _ in 0 ..< 3 {
-                _ = await navigator.goForward(options: .none)
+                let turned = await navigator.goForward(options: .none)
+                trace += " \(turned)@\(Int(scrollView.contentOffset.x))"
             }
-            await spread.evaluateScript("window.scrollBy({ left: \(5 * width), behavior: 'instant' });")
-            _ = await spread.go(to: .right, options: .none)
+            let moved = await spread.evaluateScript("(() => { const a = window.scrollX; window.scrollBy({ left: \(5 * width), behavior: 'instant' }); return a + '>' + window.scrollX; })()")
+            trace += " by \(moved)@\(Int(scrollView.contentOffset.x))"
+            let last = await spread.go(to: .right, options: .none)
+            let x = await spread.evaluateScript("window.scrollX")
+            trace += " \(last)@\(Int(scrollView.contentOffset.x)) script \(x) of \(Int(scrollView.contentSize.width))"
+            print(trace)
             ended = true
         }
         wait(30) { ended }

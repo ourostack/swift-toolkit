@@ -12,30 +12,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [ last, older, after, again ]
+        leg: [ main-idle, main-busy, main-all, head-idle, head-busy, head-all ]
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - name: The sources before
-        if: matrix.leg == 'last' || matrix.leg == 'older'
-        run: git checkout ${{ matrix.leg == 'last' && '7aeab03849823efe20f959ed7e4adccf7358bf73' || '615895c44d6be10b31e43fc6ce4a5787be9ec249' }} -- Sources
+      - name: The sources of main
+        if: startsWith(matrix.leg, 'main')
+        run: |
+          git checkout 4b90bfc7b90428feb36a24c53ea03e13d7d5b568 -- Sources
+          rm Tests/NavigatorTests/EPUB/JumpDuringLoadTests.swift
       - name: Test
         continue-on-error: true
         run: |
           set -o pipefail
           xcrun simctl list > /dev/null
-          only=JumpDuringLoadTests
-          args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests"
-          one="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testAJumpToTheStartAsTheLoadMovesToTheEndIsWhereItEnds"
+          args="-only-testing:ReadiumNavigatorTests/AnimatedTurnTests/testATurnRightAfterAMoveCountsFromWhereItWent -test-iterations 80"
           case "${{ matrix.leg }}" in
-            after) args="-only-testing:ReadiumNavigatorTests" ;;
-            race) args="$one -test-iterations 30" ;;
-            again) args="$args -test-iterations 4" ;;
+            *-all) args="-only-testing:ReadiumNavigatorTests" ;;
+            *-busy) for i in 1 2 3; do yes > /dev/null & done ;;
           esac
           xcodebuild test -scheme Readium-Package -destination "platform=iOS Simulator,name=iPhone 16 Pro" $args > full.log 2>&1
       - name: Result
         if: always()
-        run: grep -E "RACE|error:|Test Case .*(passed|failed)|with [0-9]+ failure|✘|TEST (FAILED|SUCCEEDED|BUILD)" full.log | grep -v "^ *$" | tail -300 | tee -a "$GITHUB_STEP_SUMMARY" result.txt
+        run: grep -E "RACE|error:|Test Case .*(passed|failed)|with [0-9]+ failure|✘|TEST (FAILED|SUCCEEDED|BUILD)" full.log | grep -v "^ *$" | tail -600 | tee -a "$GITHUB_STEP_SUMMARY" result.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "result-${{ matrix.leg }}", path: "*.*t" }
