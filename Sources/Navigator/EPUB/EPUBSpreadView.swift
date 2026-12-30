@@ -241,6 +241,11 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         ownLoad == nil ? nil : ownLoadState.committed
     }
 
+    /// Whether the spread's own load failed: unless it loads again, it never will be loaded.
+    var ownLoadFailed: Bool {
+        ownLoadState.failed
+    }
+
     /// Where the request for this spread's document stands, when the spread
     /// waits on one: whether it reached the navigator's server, and whether
     /// its response finished.
@@ -850,11 +855,13 @@ extension EPUBSpreadView: WKScriptMessageHandler {
 extension EPUBSpreadView: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         log(.error, error)
+        ownLoadState.didFail(navigation)
         if navigation === ownLoad { loadDid(.failed) }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         log(.error, error)
+        ownLoadState.didFail(navigation)
         if navigation === ownLoad { loadDid(.failed) }
     }
 
