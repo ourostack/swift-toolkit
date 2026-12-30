@@ -210,9 +210,11 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         }
 
         // A chapter still loading, with no pages yet, has none to wait for: the
-        // turn goes on past it.
+        // turn goes on past it. So does a turn off one whose load failed: the
+        // width in its scroll view may be the page's before it in this web
+        // view, and its script never answers.
         if !isSpreadLoaded {
-            guard target(of: direction, from: placeInScrollView) != nil else { return false }
+            guard !ownLoadFailed, target(of: direction, from: placeInScrollView) != nil else { return false }
         }
         guard let from = await placeBeforeTurn() else {
             // The view was cleared: there is no page left to turn.
