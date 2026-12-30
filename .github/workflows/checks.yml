@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [ main-idle, main-busy, main-all, head-idle, head-busy, head-all ]
+        leg: [ head-all, head-again ]
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -29,6 +29,7 @@ jobs:
           args="-only-testing:ReadiumNavigatorTests/AnimatedTurnTests/testATurnRightAfterAMoveCountsFromWhereItWent -test-iterations 80"
           case "${{ matrix.leg }}" in
             *-all) args="-only-testing:ReadiumNavigatorTests" ;;
+            *-again) args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests -test-iterations 4" ;;
             *-busy) for i in 1 2 3; do yes > /dev/null & done ;;
           esac
           xcodebuild test -scheme Readium-Package -destination "platform=iOS Simulator,name=iPhone 16 Pro" $args > full.log 2>&1
