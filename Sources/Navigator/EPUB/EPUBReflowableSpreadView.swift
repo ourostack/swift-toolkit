@@ -532,8 +532,9 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             }
 
             // The scroll view hears of the page's scroll late, and tells the page that place: a move made in between is
-            // undone, back to the one before it.
-            if let ended = lastMoveEnded, Date().timeIntervalSince(ended) < 1 {
+            // undone, back to the one before it. A move the scroll view makes itself has its own wait
+            // (`waitForScriptScroll`).
+            if !isMadeByScrollView(next.location), let ended = lastMoveEnded, Date().timeIntervalSince(ended) < 1 {
                 await waitForLastMove()
                 guard run == moveRun else { break }
                 guard waitingLocations.last?.order == waiting?.order else { continue }
@@ -573,8 +574,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// When the page's last move to a location ended. Nil once the wait for it is over.
     private var lastMoveEnded: Date?
 
-    /// Waits until the scroll view has heard where the page's script is, and the page has heard back. At most 0.3 s: a
-    /// busy page may not say, and one out of a window draws no frames.
+    /// Waits until the scroll view has heard where the page's script is, and the page has heard back. At most 1 s: the
+    /// two may never agree. A busy page isn't kept waiting for long: it couldn't make the next move either.
     private func waitForLastMove() async {
         lastMoveEnded = nil
         var isOver = false
@@ -582,8 +583,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             await lastMoveSettles()
             isOver = true
         }
-        let limit = Date().addingTimeInterval(0.3)
-        while !isOver, !isCleared, Date() < limit {
+        let limit = Date().addingTimeInterval(1)
+        while !isOver, !isCleared, !Task.isCancelled, Date() < limit {
             try? await Task.sleep(seconds: 0.005)
         }
         settling.cancel()
@@ -601,10 +602,17 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             let start = seen[2].boolValue ? max(0, scrollView.contentSize.width - scrollView.bounds.width) : 0
             let x = scrollView.contentOffset.x - start - CGFloat(seen[0].doubleValue)
             let y = scrollView.contentOffset.y - CGFloat(seen[1].doubleValue)
-            if abs(x) < 1, abs(y) < 1 || abs(y + scrollView.contentInset.top) < 1 { break }
+            // At an edge the scroll view goes on into its inset, which the script doesn't count.
+            let insets = [0, -scrollView.contentInset.top, scrollView.contentInset.bottom]
+            if abs(x) < 1, insets.contains(where: { abs(y - $0) < 1 }) { break }
             try? await Task.sleep(seconds: 0.01)
         }
-        guard !isCleared, !Task.isCancelled else { return }
+        await drawFrames()
+    }
+
+    /// Waits until the page has drawn a few frames, or not at all out of a window, where it draws none.
+    private func drawFrames() async {
+        guard !isCleared, !Task.isCancelled, webView.window != nil else { return }
         _ = try? await webView.callAsyncJavaScript(
             "for (let i = 0; i < \(EndPut.frames); i++) { await new Promise((next) => requestAnimationFrame(next)); }",
             contentWorld: .page
@@ -772,7 +780,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         }
 
         // Note: The JS layer does not take into account the scroll view's content inset. So it can't be used to reliably scroll to the top or the bottom of the page in scroll mode.
-        if viewModel.scroll, !viewModel.verticalText, [0, 1].contains(progression) {
+        if isMadeByScrollView(progression) {
             let run = moveRun
             let arrival = await waitForScriptScroll()
             // Cleared meanwhile, the scroll view may be another spread's by now. Loading again, it is the new load's.
@@ -783,6 +791,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
                 let changes = placeChanges
                 Task { @MainActor in
                     await arrival.value
+                    // The two can agree on this edge before the script's scroll has come.
+                    await drawFrames()
                     guard !isCleared, run == moveRun, changes == placeChanges else { return }
                     putScrollView(atTheEnd: progression == 1)
                 }
@@ -793,6 +803,22 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             scriptScrolled = true
             await evaluateScript("readium.scrollToPosition(\'\(progression)\', \'\(dir)\', \(animated))")
             return true
+        }
+    }
+
+    /// Whether the scroll view goes there itself, beside the page's script.
+    private func isMadeByScrollView(_ progression: Double) -> Bool {
+        viewModel.scroll && !viewModel.verticalText && [0, 1].contains(progression)
+    }
+
+    private func isMadeByScrollView(_ location: PageLocation) -> Bool {
+        switch location {
+        case .start, .end:
+            return isMadeByScrollView(0)
+        case let .locator(locator):
+            return locator.text.highlight == nil
+                && (locator.locations.fragments.first ?? "").isEmpty
+                && isMadeByScrollView(locator.locations.progression ?? 0)
         }
     }
 
