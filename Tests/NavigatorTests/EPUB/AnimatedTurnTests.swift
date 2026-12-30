@@ -165,6 +165,82 @@ final class AnimatedTurnTests: XCTestCase {
         XCTAssertEqual(scrollView.contentOffset.x, 9 * width, accuracy: 1)
     }
 
+    /// The same, whichever way the book reads and however the page turns: the turn before the move leaves nothing behind
+    /// that takes the page back (anyhoo#1679).
+    func testAMoveRightAfterATurnIsKeptWhicheverWayTheBookReads() throws {
+        for (language, reads) in [("en", ReadiumShared.ReadingProgression.ltr), ("he", .rtl), ("ja", .rtl)] {
+            delegate.opened = false
+            let (navigator, spread) = try open(language: language, reads: reads)
+            let scrollView = spread.scrollView
+            let width = scrollView.bounds.width
+            // The way the pages are laid out from the chapter's start.
+            let onward: CGFloat = language == "he" ? -1 : 1
+            let direction: EPUBSpreadView.Direction = language == "he" ? .left : .right
+            for animated in [false, true] {
+                let from = scrollView.contentOffset.x
+                let options = NavigatorGoOptions(animated: animated)
+                var ended = false
+                Task { @MainActor in
+                    _ = await spread.go(to: direction, options: options)
+                    await spread.evaluateScript("window.scrollBy({ left: \(onward * 3 * width), behavior: 'instant' });")
+                    _ = await spread.go(to: direction, options: options)
+                    ended = true
+                }
+                wait(30) { ended }
+                wait(1) { false }
+                XCTAssertEqual(scrollView.contentOffset.x, from + onward * 5 * width, accuracy: 1, "\(language), animated \(animated)")
+            }
+            withExtendedLifetime(navigator) {}
+            window?.isHidden = true
+        }
+    }
+
+    /// The page goes back by itself just after the turn's script, as when the scroll view's old place reaches it late.
+    func testATurnTakenBackIsMadeAgain() throws {
+        let (navigator, spread) = try open()
+        let scrollView = spread.scrollView
+        _ = script("""
+        var takenBack = false;
+        const scroll = window.scrollTo.bind(window);
+        window.scrollTo = (options) => {
+          const from = window.scrollX;
+          scroll(options);
+          if (!takenBack) { takenBack = true; setTimeout(() => scroll({ left: from, behavior: "instant" }), 0); }
+        };
+        true
+        """, in: spread.webView)
+        var ended = false
+        Task { @MainActor in
+            _ = await navigator.goForward(options: .none)
+            ended = true
+        }
+        wait(30) { ended }
+        XCTAssertEqual(scrollView.contentOffset.x, scrollView.bounds.width, accuracy: 1)
+    }
+
+    /// A move to a third place while the turn ends is newer than the turn.
+    func testATurnLeavesANewerMoveAlone() throws {
+        let (navigator, spread) = try open()
+        let scrollView = spread.scrollView
+        let width = scrollView.bounds.width
+        _ = script("""
+        const scroll = window.scrollTo.bind(window);
+        window.scrollTo = (options) => {
+          scroll(options);
+          setTimeout(() => scroll({ left: \(6 * width), behavior: "instant" }), 0);
+        };
+        true
+        """, in: spread.webView)
+        var ended = false
+        Task { @MainActor in
+            _ = await navigator.goForward(options: .none)
+            ended = true
+        }
+        wait(30) { ended }
+        wait(1) { false }
+        XCTAssertEqual(scrollView.contentOffset.x, 6 * width, accuracy: 1)
+    }
+
     /// Hebrew is laid out right to left; Japanese across the page reads right to left but is laid out left to right.
     func testTurnsGoOnAndBackWhicheverWayTheBookReads() throws {
         for language in ["he", "ja"] {

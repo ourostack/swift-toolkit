@@ -233,11 +233,15 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         let turn = "a turn \(direction == .left ? "left" : "right")"
         nativeScroll.moveStarted(turn)
         defer { nativeScroll.moveEnded(turn, at: Date()) }
+        let scrollViewX = scrollView.contentOffset.x
         await evaluateScript(target.script(animated: options.animated))
 
         if options.animated {
             await waitForScroll(to: target)
+            // Short of its page, it has given way to the user or to another layout.
+            guard abs(scrollView.contentOffset.x - target.x) < 1 else { return true }
         }
+        await stay(at: target, notBackAt: [from.scriptX, target.scriptX(at: scrollViewX)])
 
         return true
     }
@@ -291,6 +295,66 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             }
             try? await Task.sleep(seconds: 0.01)
         }
+    }
+
+    /// How long the scroll view has to reach the turn's page, and the page then to draw the frames that show whether it
+    /// stays: a page out of a window draws none.
+    private static let stayLimit: TimeInterval = 0.3
+
+    /// Ends the turn only once its page stays. The scroll view follows the page's script a moment late, and then tells
+    /// the page where it is: a page moved meanwhile goes back to that place. So a move made right after a turn was
+    /// undone, and the turn after it counted from the old page (anyhoo#1679).
+    ///
+    /// A page sent back to one of `starts`, where this turn found it, goes to the turn's page again. Anywhere else,
+    /// something newer has moved it, and it is left there.
+    private func stay(at target: TurnTarget, notBackAt starts: [CGFloat]) async {
+        for _ in 0 ..< 3 {
+            let limit = Date().addingTimeInterval(Self.stayLimit)
+            while !hasGivenWay(target), abs(scrollView.contentOffset.x - target.x) >= 1, Date() < limit {
+                try? await Task.sleep(seconds: 0.005)
+            }
+            guard !hasGivenWay(target), let scriptX = await scriptXAfterFrames(for: target), !hasGivenWay(target) else {
+                return
+            }
+            if starts.contains(where: { abs($0 - scriptX) < 1 }) {
+                let script = target.script(animated: false, before: Date().addingTimeInterval(Self.stayLimit))
+                Task { await evaluateScript(script) }
+            } else if abs(scriptX - target.scriptX) >= 1 || abs(scrollView.contentOffset.x - target.x) < 1 {
+                return
+            }
+        }
+    }
+
+    /// Whether the turn's page is no longer the turn's to keep.
+    private func hasGivenWay(_ target: TurnTarget) -> Bool {
+        isCleared || scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating || isLaidOutAgain(since: target)
+    }
+
+    /// `window.scrollX` once the page has drawn the frames in which it hears from the scroll view (`EndPut.frames`).
+    /// Nil if it can't say in time: a busy page doesn't hold the turn.
+    private func scriptXAfterFrames(for target: TurnTarget) async -> CGFloat? {
+        final class Answer {
+            var came = false
+            var scriptX: CGFloat?
+        }
+        let answer = Answer()
+        let webView = webView
+        Task { @MainActor in
+            let seen = try? await webView.callAsyncJavaScript("""
+            return await new Promise((resolve) => {
+              let left = \(EndPut.frames);
+              const frame = () => { left -= 1; if (left > 0) { requestAnimationFrame(frame); } else { resolve(window.scrollX); } };
+              requestAnimationFrame(frame);
+            });
+            """, contentWorld: .page)
+            answer.scriptX = (seen as? NSNumber).map { CGFloat($0.doubleValue) }
+            answer.came = true
+        }
+        let limit = Date().addingTimeInterval(Self.stayLimit)
+        while !answer.came, !hasGivenWay(target), Date() < limit {
+            try? await Task.sleep(seconds: 0.005)
+        }
+        return answer.scriptX
     }
 
     override func userDidInteract() {
@@ -522,7 +586,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
                 // A touch can stop the animation short of its page. The script
                 // isn't awaited: a page too busy to run it doesn't hold the turn,
                 // and it doesn't move the page once the turn is over.
-                for _ in 0 ..< 2 where !isOver(request) && !isLaidOutAgain(since: request) {
+                for _ in 0 ..< 2 where !isOver(request) && !isLaidOutAgain(since: request.target) {
                     let script = target.script(animated: false, before: Date().addingTimeInterval(0.5))
                     Task { await evaluateScript(script) }
                     await waitUntilOver(request, limit: 0.5)
@@ -544,7 +608,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
                 lastX = scrollView.contentOffset.x
                 stillSince = Date()
             }
-            if isLaidOutAgain(since: request), Date().timeIntervalSince(stillSince) > 0.1 {
+            if isLaidOutAgain(since: request.target), Date().timeIntervalSince(stillSince) > 0.1 {
                 scrollDidEnd(for: request)
             }
         }
@@ -559,9 +623,9 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     }
 
     /// In another layout, the turn's target is no page of its own.
-    private func isLaidOutAgain(since request: ScrollAnimationRequest) -> Bool {
-        abs(scrollView.contentSize.width - request.target.contentWidth) > 1
-            || abs(scrollView.bounds.width - request.target.width) > 1
+    private func isLaidOutAgain(since target: TurnTarget) -> Bool {
+        abs(scrollView.contentSize.width - target.contentWidth) > 1
+            || abs(scrollView.bounds.width - target.width) > 1
     }
 
     /// Ends the turn under way, or only `request` if it is still that one.
