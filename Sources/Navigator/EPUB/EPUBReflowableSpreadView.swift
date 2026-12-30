@@ -451,6 +451,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         endHold(stop: "a new load")
         moveRun += 1
         isMoving = true
+        lastMoveEnded = nil
         isLoadingAgain = true
         waitingLocations = (unansweredLocations + waitingLocations).sorted { $0.order < $1.order }
         unansweredLocations.removeAll()
@@ -527,6 +528,14 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
                 guard waitingLocations.last?.order == waiting?.order else { continue }
             }
 
+            // The scroll view hears of the page's scroll late, and tells the page that place: a move made in between is
+            // undone, back to the one before it.
+            if let ended = lastMoveEnded, Date().timeIntervalSince(ended) < 1 {
+                await waitForLastMove()
+                guard run == moveRun else { break }
+                guard waitingLocations.last?.order == waiting?.order else { continue }
+            }
+
             let place = next.location.testDescription
             // Tests only (`EPUBNavigatorViewController.reportsMoveAfterLoad`): where the move below goes.
             if
@@ -539,6 +548,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
 
             let found = await move(to: next.location, animated: next.animated, named: afterLoad ? "the load's move to \(place)" : "a move to \(place)")
             guard run == moveRun else { break }
+            lastMoveEnded = Date()
             if found == true {
                 lastLocation = next.location
                 unansweredLocations.removeAll { $0.order < next.order }
@@ -555,6 +565,47 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         isMoving = false
         didCompleteGoTo()
         return lastLocation
+    }
+
+    /// When the page's last move to a location ended. Nil once the wait for it is over.
+    private var lastMoveEnded: Date?
+
+    /// Waits until the scroll view has heard where the page's script is, and the page has heard back. At most 0.3 s: a
+    /// busy page may not say, and one out of a window draws no frames.
+    private func waitForLastMove() async {
+        lastMoveEnded = nil
+        var isOver = false
+        let settling = Task { @MainActor in
+            await lastMoveSettles()
+            isOver = true
+        }
+        let limit = Date().addingTimeInterval(0.3)
+        while !isOver, !isCleared, Date() < limit {
+            try? await Task.sleep(seconds: 0.005)
+        }
+        settling.cancel()
+    }
+
+    private func lastMoveSettles() async {
+        while !isCleared, !Task.isCancelled {
+            let result = await evaluateScript("""
+            (function () {
+              const style = window.getComputedStyle(document.documentElement);
+              return [window.scrollX, window.scrollY, style.direction === "rtl" || style.writingMode === "vertical-rl" ? 1 : 0];
+            })();
+            """)
+            guard !isCleared, let seen = (try? result.get()) as? [NSNumber], seen.count == 3 else { return }
+            let start = seen[2].boolValue ? max(0, scrollView.contentSize.width - scrollView.bounds.width) : 0
+            let x = scrollView.contentOffset.x - start - CGFloat(seen[0].doubleValue)
+            let y = scrollView.contentOffset.y - CGFloat(seen[1].doubleValue)
+            if abs(x) < 1, abs(y) < 1 || abs(y + scrollView.contentInset.top) < 1 { break }
+            try? await Task.sleep(seconds: 0.01)
+        }
+        guard !isCleared, !Task.isCancelled else { return }
+        _ = try? await webView.callAsyncJavaScript(
+            "for (let i = 0; i < \(EndPut.frames); i++) { await new Promise((next) => requestAnimationFrame(next)); }",
+            contentWorld: .page
+        )
     }
 
     /// Moves the loaded page, with the name `reportsNativeScroll` gives the move. False if the location isn't in it,

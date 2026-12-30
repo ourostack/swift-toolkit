@@ -264,6 +264,48 @@ final class JumpDuringLoadTests: XCTestCase {
         try assertPage(of: 0.8, in: navigator)
     }
 
+    /// The scroll view hears late of a scroll the page's script made, and tells the page that place, undoing a jump made
+    /// in between. Here the page tells itself, two frames after the first jump.
+    func testAJumpRightAfterAnotherIsNotUndoneByALateReportOfTheFirst() throws {
+        let navigator = try jump([])
+        let chapter = try XCTUnwrap(spread(in: navigator.view), "no chapter on screen")
+        var over = 0
+        Task { @MainActor in
+            _ = await navigator.evaluateJavaScript("""
+            (function () {
+              const root = document.scrollingElement, scrollTo = root.scrollTo;
+              root.scrollTo = function (options) {
+                root.scrollTo = scrollTo;
+                scrollTo.call(root, options);
+                const x = window.scrollX;
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                  window.lateReport = x;
+                  window.scrollTo({ left: x, behavior: "instant" });
+                }));
+              };
+              return true;
+            })();
+            """)
+            for jump in [0.8, 0.4] {
+                Task { @MainActor in
+                    await chapter.go(to: .locator(place(jump)), animated: false)
+                    over += 1
+                }
+            }
+        }
+        wait(30) { over == 2 }
+        XCTAssertEqual(over, 2, "a jump never returned")
+        wait(1) { false }
+        var reported: Double?
+        Task { @MainActor in
+            let seen = await navigator.evaluateJavaScript("window.lateReport || 0")
+            reported = (try? seen.get()) as? Double ?? 0
+        }
+        wait(10) { reported != nil }
+        XCTAssertGreaterThan(reported ?? 0, 0, "the first jump was never reported late")
+        try assertPage(of: 0.4, in: navigator)
+    }
+
     /// In scroll mode a move to the start sets the scroll view itself, beside the page's script. Made as the load's move
     /// was on its way, it went first.
     func testAJumpToTheStartAsTheLoadMovesIsWhereItEndsInScrollMode() throws {
