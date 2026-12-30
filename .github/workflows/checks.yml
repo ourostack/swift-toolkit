@@ -12,14 +12,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [ head-all, head-again, before-again ]
+        leg: [ head-all, head-turn, main-turn ]
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - name: The sources of main
         if: startsWith(matrix.leg, 'main')
         run: |
-          git checkout 4b90bfc7b90428feb36a24c53ea03e13d7d5b568 -- Sources
+          git checkout a2ba3119f9114697a658d6830f16f91073618fa1 -- Sources
           rm Tests/NavigatorTests/EPUB/JumpDuringLoadTests.swift
       - name: The sources before the last fixes
         if: startsWith(matrix.leg, 'before')
@@ -33,6 +33,7 @@ jobs:
           case "${{ matrix.leg }}" in
             *-all) args="-only-testing:ReadiumNavigatorTests" ;;
             *-again) args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests -test-iterations 4" ;;
+            *-turn) args="-only-testing:ReadiumNavigatorTests/AnimatedTurnTests/testATurnLeavesAChapterWhoseLoadFailed -test-iterations 15" ;;
             *-busy) for i in 1 2 3; do yes > /dev/null & done ;;
           esac
           xcodebuild test -scheme Readium-Package -destination "platform=iOS Simulator,name=iPhone 16 Pro" $args > full.log 2>&1
