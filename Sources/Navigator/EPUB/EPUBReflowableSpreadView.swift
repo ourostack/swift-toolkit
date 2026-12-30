@@ -205,10 +205,12 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         if !isSpreadLoaded {
             guard !ownLoadFailed, target(of: direction, from: placeInScrollView) != nil else { return false }
         }
+        print("RACE asks for its place")
         guard let from = await placeBeforeTurn() else {
             // The view was cleared: there is no page left to turn.
             return true
         }
+        print("RACE place \(from) of \(scrollView.contentSize.width)")
         guard let target = target(of: direction, from: from) else {
             return false
         }
@@ -222,6 +224,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         let turn = "a turn \(direction == .left ? "left" : "right")"
         nativeScroll.moveStarted(turn)
         defer { nativeScroll.moveEnded(turn, at: Date()) }
+        print("RACE target \(target)")
         await evaluateScript(target.script(animated: options.animated))
 
         if options.animated {

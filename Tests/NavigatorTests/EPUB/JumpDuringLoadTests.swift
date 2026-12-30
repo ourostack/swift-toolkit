@@ -264,6 +264,30 @@ final class JumpDuringLoadTests: XCTestCase {
         try assertPage(of: 0.8, in: navigator)
     }
 
+    func testProbePairs() throws {
+        let navigator = try jump([])
+        let chapter = try XCTUnwrap(spread(in: navigator.view))
+        var bad = 0
+        let pairs: [(PageLocation, PageLocation, Double)] = [
+            (.locator(place(0.2)), .locator(place(0.8)), 0.8), (.locator(place(0.8)), .locator(place(0.2)), 0.2),
+            (.end, .start, 0), (.locator(place(0.3)), .locator(place(0.6)), 0.6),
+        ]
+        for i in 0 ..< 120 {
+            let (first, second, at) = pairs[i % 4]
+            var over = 0
+            Task { @MainActor in await chapter.go(to: first, animated: false); over += 1 }
+            Task { @MainActor in await chapter.go(to: second, animated: false); over += 1 }
+            wait(20) { over == 2 }
+            wait(1.2) { false }
+            let s = chapter.scrollView
+            if abs(s.contentOffset.x - at * s.contentSize.width) > s.bounds.width + 1 {
+                bad += 1
+                print("RACE pair \(i) ended at \(s.contentOffset.x) of \(s.contentSize.width), not \(at)")
+            }
+        }
+        print("RACE pairs undone: \(bad) of 120")
+    }
+
     /// The scroll view hears late of a scroll the page's script made, and tells the page that place, undoing a jump made
     /// in between. Here the page tells itself, two frames after the first jump.
     func testAJumpRightAfterAnotherIsNotUndoneByALateReportOfTheFirst() throws {

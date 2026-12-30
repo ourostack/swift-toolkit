@@ -490,6 +490,7 @@ final class PaginationView: UIView, Loggable {
             scrollView.isScrollEnabled = isScrollEnabled
         }
 
+        print("RACE slides to \(index)")
         setCurrentIndex(index, location: location)
 
         scrollView.contentOffset = fromOffset

@@ -236,7 +236,19 @@ final class AnimatedTurnTests: XCTestCase {
             XCTAssertEqual(shownSpread(in: navigator.view)?.spread.first.link.href, "chapter0.html")
             EPUBNavigatorViewController.losesSpreadLoadMessages = { _, _ in true }
             defer { EPUBNavigatorViewController.losesSpreadLoadMessages = nil }
-            XCTAssertEqual(turn(navigator, forward: true), true)
+            let began = Date(), before = shownSpread(in: navigator.view)!
+            print("RACE turn begins forward=\(forward) loaded=\(before.isSpreadLoaded) ownFailed=\(before.ownLoadFailed) size=\(before.scrollView.contentSize) alpha=\(before.scrollView.alpha)")
+            let first = turn(navigator, forward: true)
+            print("RACE turn answered \(String(describing: first)) after \(Date().timeIntervalSince(began)) navigating=\(navigator.isNavigating) loads=\(navigator.spreadLoads)")
+            if first == nil {
+                let now = shownSpread(in: navigator.view)!
+                print("RACE shown \(now.spread.first.link.href) loaded=\(now.isSpreadLoaded) cleared=\(now.isCleared) size=\(now.scrollView.contentSize)")
+                var said = "nothing"
+                now.webView.evaluateJavaScript("[document.readyState, document.visibilityState, window.scrollX].join()") { v, e in said = "\(String(describing: v)) \(String(describing: e))" }
+                wait(5) { said != "nothing" }
+                print("RACE direct script said \(said)")
+            }
+            XCTAssertEqual(first, true)
 
             let failed = try XCTUnwrap(shownSpread(in: navigator.view), "no chapter on screen")
             XCTAssertEqual(failed.spread.first.link.href, "chapter1.html")

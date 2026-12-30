@@ -12,18 +12,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [ head-all, head-turn, main-turn ]
+        leg: [ head-all, head-all2, head-pairs, before-pairs, head-late, before-late, head-end, before-end, head-turn, main-turn ]
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - name: The sources of main
+      - name: The sources without the wait
+        if: startsWith(matrix.leg, 'before')
+        run: |
+          git checkout d42f0159cf115e6c713095367b179124ad214925 -- Sources
+      - name: The turn on main
         if: startsWith(matrix.leg, 'main')
         run: |
-          git checkout a2ba3119f9114697a658d6830f16f91073618fa1 -- Sources
+          for f in $(git diff --name-only a2ba3119f9114697a658d6830f16f91073618fa1 d42f0159cf115e6c713095367b179124ad214925 -- Sources); do git checkout a2ba3119f9114697a658d6830f16f91073618fa1 -- "$f" || rm "$f"; done
           rm Tests/NavigatorTests/EPUB/JumpDuringLoadTests.swift
-      - name: The sources before the last fixes
-        if: startsWith(matrix.leg, 'before')
-        run: git checkout fb9d65d37f678de854021ef70f45f6a4c653787f -- Sources
       - name: Test
         continue-on-error: true
         run: |
@@ -31,9 +32,12 @@ jobs:
           xcrun simctl list > /dev/null
           args="-only-testing:ReadiumNavigatorTests/AnimatedTurnTests/testATurnRightAfterAMoveCountsFromWhereItWent -test-iterations 80"
           case "${{ matrix.leg }}" in
-            *-all) args="-only-testing:ReadiumNavigatorTests" ;;
+            *-all|*-all2) args="-only-testing:ReadiumNavigatorTests" ;;
             *-again) args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests -test-iterations 4" ;;
             *-turn) args="-only-testing:ReadiumNavigatorTests/AnimatedTurnTests/testATurnLeavesAChapterWhoseLoadFailed -test-iterations 15" ;;
+            *-pairs) args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testProbePairs -test-iterations 3" ;;
+            *-late) args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testAJumpRightAfterAnotherIsNotUndoneByALateReportOfTheFirst -test-iterations 10" ;;
+            *-end) for i in 1 2 3; do yes > /dev/null & done; args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testAJumpToTheStartAsTheLoadMovesToTheEndIsWhereItEnds -test-iterations 40" ;;
             *-busy) for i in 1 2 3; do yes > /dev/null & done ;;
           esac
           xcodebuild test -scheme Readium-Package -destination "platform=iOS Simulator,name=iPhone 16 Pro" $args > full.log 2>&1
