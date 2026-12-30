@@ -719,16 +719,17 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
 
         // Note: The JS layer does not take into account the scroll view's content inset. So it can't be used to reliably scroll to the top or the bottom of the page in scroll mode.
         if viewModel.scroll, !viewModel.verticalText, [0, 1].contains(progression) {
+            let run = moveRun
             let arrival = await waitForScriptScroll()
-            // Cleared meanwhile: the scroll view may be another spread's by now.
-            guard !isCleared else { return false }
+            // Cleared meanwhile, the scroll view may be another spread's by now. Loading again, it is the new load's.
+            guard !isCleared, run == moveRun else { return false }
             putScrollView(atTheEnd: progression == 1)
             if let arrival {
                 // The page hasn't answered. The script's scroll can still come once it does, over this one.
                 let changes = placeChanges
                 Task { @MainActor in
                     await arrival.value
-                    guard !isCleared, changes == placeChanges else { return }
+                    guard !isCleared, run == moveRun, changes == placeChanges else { return }
                     putScrollView(atTheEnd: progression == 1)
                 }
             }

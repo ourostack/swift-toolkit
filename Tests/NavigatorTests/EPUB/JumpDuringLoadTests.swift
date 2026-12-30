@@ -14,7 +14,38 @@ import XCTest
 @MainActor
 private final class Gate {
     var isOpen: Bool
+    /// Whether what it holds back is missing once it opens.
+    var isMissing = false
     init(isOpen: Bool) { self.isOpen = isOpen }
+    func open() { isOpen = true }
+}
+
+/// A file read afresh each time it is served: `DataResource` keeps what it read first.
+private struct FreshResource: Resource {
+    let sourceURL: AbsoluteURL? = nil
+    let makeData: () async throws -> Data
+
+    func estimatedLength() async -> ReadResult<UInt64?> {
+        .success(nil)
+    }
+
+    func properties() async -> ReadResult<ResourceProperties> {
+        .success(ResourceProperties())
+    }
+
+    func stream(range: Range<UInt64>?, consume: @escaping (Data) -> Void) async -> ReadResult<Void> {
+        do {
+            let data = try await makeData()
+            if let range = range?.clamped(to: 0 ..< UInt64(data.count)) {
+                consume(data.subdata(in: Int(range.lowerBound) ..< Int(range.upperBound)))
+            } else {
+                consume(data)
+            }
+            return .success(())
+        } catch {
+            return .failure(.decoding(error))
+        }
+    }
 }
 
 /// A chapter says it has loaded a moment before its load moves to the place it was opened at. A jump made in between
@@ -66,7 +97,7 @@ final class JumpDuringLoadTests: XCTestCase {
     }
 
     /// Opens a book of long chapters, whose paragraphs have the ids `p0` to `p399`, and a page to embed, `frame.html`.
-    /// `serves` is awaited before a chapter is served. With `held`, a chapter reloaded by `reloadHeld` is read in to `p200`
+    /// `serves` is awaited before a chapter is served, which fails if it throws. With `held`, a chapter reloaded by `reloadHeld` is read in to `p200`
     /// and stops there until the gate opens. `isHeldAtOnce`: so is the chapter as it is opened.
     private func open(
         at location: Locator,
@@ -74,7 +105,8 @@ final class JumpDuringLoadTests: XCTestCase {
         chapters: Int = 1,
         held: Gate? = nil,
         isHeldAtOnce: Bool = false,
-        serves: @escaping (AnyURL) async -> Void = { _ in }
+        isFixed: Bool = false,
+        serves: @escaping (AnyURL) async throws -> Void = { _ in }
     ) throws -> EPUBNavigatorViewController {
         // A script is waited for where it stands. The base makes the reloaded page's another file, so none is cached.
         let hold = """
@@ -98,15 +130,15 @@ final class JumpDuringLoadTests: XCTestCase {
         }
         let publication = Publication(
             manifest: Manifest(
-                metadata: Metadata(title: "Reflowable"),
+                metadata: Metadata(title: "Book", layout: isFixed ? .fixed : nil),
                 readingOrder: urls.map { Link(href: $0.string, mediaType: .xhtml) },
                 resources: [Link(href: "frame.html", mediaType: .xhtml)]
                     + ["held.js", "again/held.js"].map { Link(href: $0, mediaType: .javascript) }
             ),
             container: CompositeContainer(urls.map { url in
-                SingleResourceContainer(resource: DataResource {
-                    await serves(url)
-                    return .success(Data(page.utf8))
+                SingleResourceContainer(resource: FreshResource {
+                    try await serves(url)
+                    return Data(page.utf8)
                 }, at: url)
             } + [frame] + scripts)
         )
@@ -401,8 +433,13 @@ final class JumpDuringLoadTests: XCTestCase {
     }
 
     /// Opens a chapter at `progression`, then reloads it: it is read in to `p200` once this returns.
-    private func reloadHeld(from progression: Double, by gate: Gate) throws -> (EPUBNavigatorViewController, EPUBReflowableSpreadView) {
-        let navigator = try open(at: place(progression), held: gate)
+    private func reloadHeld(
+        from progression: Double,
+        scroll: Bool = false,
+        by gate: Gate,
+        serves: @escaping (AnyURL) async throws -> Void = { _ in }
+    ) throws -> (EPUBNavigatorViewController, EPUBReflowableSpreadView) {
+        let navigator = try open(at: place(progression), scroll: scroll, held: gate, serves: serves)
         var isShown = false
         navigator.spreadLoadChanged = { _, event in if event == .shown { isShown = true } }
         show(navigator)
@@ -620,6 +657,143 @@ final class JumpDuringLoadTests: XCTestCase {
         XCTAssertTrue(went, "the jump never returned")
         wait(3) { false }
         try assertPage(of: 0.8, in: navigator)
+    }
+
+    /// The next reload is slow to arrive. The page the first one left half read isn't where the jump ends meanwhile, unless
+    /// nothing comes.
+    func testAJumpAsAReloadIsReloadedWaitsForTheNewDocument() throws {
+        for isMissing in [false, true] {
+            let gate = Gate(isOpen: false), document = Gate(isOpen: true)
+            let (navigator, chapter) = try reloadHeld(from: 0.2, by: gate) { _ in
+                while await !document.isOpen { try await Task.sleep(nanoseconds: 10_000_000) }
+                if await document.isMissing { throw URLError(.resourceUnavailable) }
+            }
+            defer { gate.isOpen = true }
+            var went = false, events: [EPUBNavigatorViewController.SpreadLoadEvent] = []
+            navigator.spreadLoadChanged = { _, event in events.append(event) }
+            Task { @MainActor in
+                await chapter.go(to: .locator(anchor("p320")), animated: false)
+                went = true
+            }
+            wait(0.3) { false }
+            document.isOpen = false
+            document.isMissing = isMissing
+            chapter.viewModel.server.clearResourceCache { _, _ in true }
+            chapter.webView.evaluateJavaScript("location.reload(); true", completionHandler: nil)
+            wait(3) { false }
+            XCTAssertFalse(went, "the jump returned before the new document arrived")
+            XCTAssertFalse(events.contains(.loaded) || events.contains(.shown), "the half-read page was taken for the chapter")
+            document.isOpen = true
+            if !isMissing { gate.isOpen = true }
+            wait(60) { went && events.contains(.shown) }
+            XCTAssertTrue(went, "the jump never returned, the new document missing: \(isMissing)")
+            XCTAssertTrue(events.contains(.shown), "the chapter never showed, the new document missing: \(isMissing)")
+            wait(1) { false }
+            if isMissing {
+                XCTAssertEqual(ask("document.getElementById('p200') !== null", chapter) as? Bool, true, "what there was of the chapter is gone")
+            } else {
+                try assertPage(of: 0.8, in: navigator)
+            }
+        }
+    }
+
+    private func isAtTheEnd(_ chapter: EPUBReflowableSpreadView) -> Bool {
+        chapter.scrollView.contentOffset.y > chapter.scrollView.contentSize.height - chapter.scrollView.bounds.height - 1
+    }
+
+    /// In scroll mode a load's move to the end waits for the page's script. Another load begun meanwhile owns the page.
+    func testALoadOvertakenAsItWaitsForThePageLeavesItAlone() throws {
+        let gate = Gate(isOpen: false)
+        let (_, chapter) = try reloadHeld(from: 0.6, scroll: true, by: gate)
+        var isOvertaken = false, went = false
+        EPUBNavigatorViewController.reportsMoveAfterLoad = { _, _, place in
+            guard place == "end", !isOvertaken else { return }
+            isOvertaken = true
+            chapter.webView.evaluateJavaScript("webkit.messageHandlers.spreadLoadStarted.postMessage({}); true", completionHandler: nil)
+        }
+        Task { @MainActor in
+            await chapter.go(to: .end, animated: false)
+            went = true
+        }
+        wait(0.3) { false }
+        gate.isOpen = true
+        wait(60) { isOvertaken }
+        XCTAssertTrue(isOvertaken, "the load never went to the end")
+        wait(1) { false }
+        XCTAssertGreaterThan(chapter.scrollView.contentSize.height, 10 * chapter.scrollView.bounds.height, "the chapter is too short")
+        XCTAssertFalse(isAtTheEnd(chapter), "the load before moved the new one's page")
+        XCTAssertFalse(went, "the jump returned before the new load")
+        chapter.webView.evaluateJavaScript("webkit.messageHandlers.spreadLoaded.postMessage({}); true", completionHandler: nil)
+        wait(30) { went }
+        XCTAssertTrue(went, "the jump never returned")
+        wait(1) { false }
+        XCTAssertTrue(isAtTheEnd(chapter), "not at the end, where he jumped")
+    }
+
+    /// A jump to the end puts the page there again once a busy page answers, but not a page that loads again by then.
+    func testAPageThatAnswersAJumpAsItLoadsAgainIsLeftAlone() throws {
+        let navigator = try open(at: place(0.2), scroll: true)
+        var isShown = false, went = false
+        navigator.spreadLoadChanged = { _, event in if event == .shown { isShown = true } }
+        show(navigator)
+        wait(120) { isShown && !navigator.isNavigating }
+        let chapter = try XCTUnwrap(spread(in: navigator.view), "no chapter on screen")
+        Task { @MainActor in
+            await chapter.go(to: .locator(place(0.6)), animated: false)
+            chapter.webView.evaluateJavaScript(
+                "for (const end = Date.now() + 3000; Date.now() < end;) {} webkit.messageHandlers.spreadLoadStarted.postMessage({}); true",
+                completionHandler: nil
+            )
+            await chapter.go(to: .end, animated: false)
+            went = true
+        }
+        wait(30) { went }
+        XCTAssertTrue(isAtTheEnd(chapter), "the jump didn't go to the end")
+        // Where a new document starts.
+        chapter.scrollView.contentOffset.y = 0
+        wait(5) { false }
+        XCTAssertFalse(isAtTheEnd(chapter), "the jump moved the new load's page")
+        chapter.webView.evaluateJavaScript("webkit.messageHandlers.spreadLoaded.postMessage({}); true", completionHandler: nil)
+        wait(30) { self.isAtTheEnd(chapter) }
+        XCTAssertTrue(isAtTheEnd(chapter), "the new load didn't go where he jumped")
+    }
+
+    private func fixedPage(in view: UIView) -> EPUBFixedSpreadView? {
+        (view as? EPUBFixedSpreadView) ?? view.subviews.lazy.compactMap { self.fixedPage(in: $0) }.first
+    }
+
+    /// A fixed-layout page taken away before it has loaded, or as it says so, ends the jump that waits for it.
+    func testAJumpToAFixedPageTakenAwayReturns() throws {
+        for hasSaidItLoaded in [false, true] {
+            let gate = Gate(isOpen: false), asked = Gate(isOpen: false)
+            defer { gate.isOpen = true }
+            let navigator = try open(at: place(0), isFixed: true) { _ in
+                await asked.open()
+                while await !gate.isOpen { try await Task.sleep(nanoseconds: 10_000_000) }
+            }
+            show(navigator)
+            wait(60) { asked.isOpen }
+            let page = try XCTUnwrap(fixedPage(in: navigator.view), "no page on screen")
+            XCTAssertFalse(page.isSpreadLoaded)
+            var went = false
+            Task { @MainActor in
+                await page.go(to: .start, animated: false)
+                went = true
+            }
+            wait(0.3) { false }
+            XCTAssertFalse(went, "the jump didn't wait for the page")
+            if hasSaidItLoaded {
+                // Both are heard one right after the other.
+                page.webView.evaluateJavaScript("webkit.messageHandlers.spreadLoaded.postMessage({}); true") { _, _ in page.clear() }
+                Thread.sleep(forTimeInterval: 0.5)
+                wait(10) { page.isCleared }
+                XCTAssertTrue(page.isCleared)
+            } else {
+                page.clear()
+            }
+            wait(5) { went }
+            XCTAssertTrue(went, "the jump never returned, the page had said it loaded: \(hasSaidItLoaded)")
+        }
     }
 
     /// A chapter's own script can load it again. The jumps under way then go to the new load, and each returns.

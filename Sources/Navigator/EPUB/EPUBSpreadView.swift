@@ -263,6 +263,26 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         viewModel.server.documentServe(in: webView)
     }
 
+    /// Whether a new document has been asked for and hasn't begun to arrive.
+    private var awaitsNewDocument = false
+    private var newDocumentsAsked = 0
+
+    private func newDocumentWasAsked() {
+        awaitsNewDocument = true
+        newDocumentsAsked += 1
+    }
+
+    /// A document stopped loading with an error. WebKit stops one for the next too, and says so just before it says that
+    /// the next was asked for. What the page is asked here it answers after both.
+    private func documentDidStop() {
+        guard !awaitsNewDocument, !isCleared else { return }
+        let asked = newDocumentsAsked
+        webView.evaluateJavaScript("true") { [weak self] _, _ in
+            guard let self, !isCleared, asked == newDocumentsAsked else { return }
+            spreadDidFailToLoad()
+        }
+    }
+
     /// Called when the spread view is removed from the view hierarchy, to
     /// clear pending operations and retain cycles.
     func clear() {
@@ -633,7 +653,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     /// Called when the document of a loaded spread begins to load again (a script of its own can reload it).
     func spreadWillLoadAgain() {}
 
-    /// Called when the spread's document stopped loading with an error.
+    /// Called when the spread's document stopped loading with an error, and no other is on its way.
     func spreadDidFailToLoad() {}
 
     /// Tells the delegate the spread's load moved on. Nothing more is told once the spread is cleared.
@@ -890,13 +910,19 @@ extension EPUBSpreadView: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         log(.error, error)
         ownLoadState.didFail(navigation)
-        spreadDidFailToLoad()
+        documentDidStop()
         if navigation === ownLoad { loadDid(.failed) }
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        newDocumentWasAsked()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         log(.error, error)
         ownLoadState.didFail(navigation)
+        awaitsNewDocument = false
+        documentDidStop()
         if navigation === ownLoad { loadDid(.failed) }
     }
 
@@ -906,6 +932,7 @@ extension EPUBSpreadView: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         ownLoadState.didCommit(navigation)
+        awaitsNewDocument = false
         if navigation === ownLoad {
             awaitsOwnCommit = false
         }
