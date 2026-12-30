@@ -263,7 +263,14 @@ function scrollToRange(range, animated) {
 
 function scrollToRect(rect, animated) {
   if (isScrollModeEnabled()) {
-    scrollTo({ top: rect.top + window.scrollY, animated });
+    if (!isVerticalWritingMode()) {
+      scrollTo({ top: rect.top + window.scrollY, animated });
+    } else {
+      // Lines of vertical text follow each other sideways: the first one goes
+      // to the side the page is read from.
+      const x = isRTL() ? rect.right - getPageWidth() : rect.left;
+      scrollTo({ left: x + window.scrollX, animated });
+    }
   } else {
     scrollTo({ left: snapOffset(rect.left + window.scrollX), animated });
   }
