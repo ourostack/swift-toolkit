@@ -32,11 +32,6 @@ struct TurnTarget: Equatable {
         self.width = width
     }
 
-    /// The script's offset where the scroll view's is `x`, in this layout.
-    func scriptX(at x: CGFloat) -> CGFloat {
-        x - self.x + scriptX
-    }
-
     /// Sends the page there, unless its script runs only after `deadline`.
     func script(animated: Bool, before deadline: Date? = nil) -> String {
         let move = "window.scrollTo({ left: \(scriptX), behavior: '\(animated ? "smooth" : "instant")' });"

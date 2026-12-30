@@ -195,50 +195,94 @@ final class AnimatedTurnTests: XCTestCase {
         }
     }
 
-    /// The page goes back by itself just after the turn's script, as when the scroll view's old place reaches it late.
-    func testATurnTakenBackIsMadeAgain() throws {
-        let (navigator, spread) = try open()
-        let scrollView = spread.scrollView
-        _ = script("""
-        var takenBack = false;
-        const scroll = window.scrollTo.bind(window);
-        window.scrollTo = (options) => {
-          const from = window.scrollX;
-          scroll(options);
-          if (!takenBack) { takenBack = true; setTimeout(() => scroll({ left: from, behavior: "instant" }), 0); }
-        };
-        true
-        """, in: spread.webView)
-        var ended = false
-        Task { @MainActor in
-            _ = await navigator.goForward(options: .none)
-            ended = true
+    /// A move back to the page the turn left is newer than the turn, even one made before the turn has returned.
+    func testAMoveBackMadeAsATurnReachesItsPageWins() throws {
+        for (language, reads) in [("en", ReadiumShared.ReadingProgression.ltr), ("he", .rtl), ("ja", .rtl)] {
+            delegate.opened = false
+            let (navigator, spread) = try open(language: language, reads: reads)
+            let scrollView = spread.scrollView
+            let width = scrollView.bounds.width
+            let onward: CGFloat = language == "he" ? -1 : 1
+            for animated in [false, true] {
+                let from = scrollView.contentOffset.x
+                var ended = false
+                var movedBack = false
+                let watch = scrollView.observe(\.contentOffset) { _, _ in
+                    MainActor.assumeIsolated {
+                        guard !movedBack, abs(scrollView.contentOffset.x - from - onward * width) < 1 else { return }
+                        movedBack = true
+                        Task { @MainActor in
+                            await spread.evaluateScript("window.scrollBy({ left: \(-onward * width), behavior: 'instant' });")
+                        }
+                    }
+                }
+                Task { @MainActor in
+                    _ = await spread.go(to: language == "he" ? .left : .right, options: NavigatorGoOptions(animated: animated))
+                    ended = true
+                }
+                wait(30) { ended && movedBack }
+                wait(1) { false }
+                watch.invalidate()
+                XCTAssertTrue(movedBack, "\(language), animated \(animated)")
+                XCTAssertEqual(scrollView.contentOffset.x, from, accuracy: 1, "\(language), animated \(animated)")
+            }
+            withExtendedLifetime(navigator) {}
+            window?.isHidden = true
         }
-        wait(30) { ended }
-        XCTAssertEqual(scrollView.contentOffset.x, scrollView.bounds.width, accuracy: 1)
     }
 
-    /// A move to a third place while the turn ends is newer than the turn.
-    func testATurnLeavesANewerMoveAlone() throws {
+    /// A jump right after a jump is kept, and the turn after them counts from it.
+    func testATurnRightAfterTwoJumpsCountsFromTheSecond() throws {
+        for (language, reads) in [("en", ReadiumShared.ReadingProgression.ltr), ("he", .rtl), ("ja", .rtl)] {
+            delegate.opened = false
+            let (navigator, spread) = try open(language: language, reads: reads)
+            let scrollView = spread.scrollView
+            func place(_ progression: Double) -> PageLocation {
+                .locator(Locator(href: AnyURL(string: "chapter0.html")!, mediaType: .xhtml, locations: .init(progression: progression)))
+            }
+            var ended = false
+            Task { @MainActor in
+                await spread.go(to: place(0.6), animated: false)
+                ended = true
+            }
+            wait(30) { ended }
+            wait(1) { false }
+            let second = scrollView.contentOffset.x
+            ended = false
+            Task { @MainActor in
+                await spread.go(to: .start, animated: false)
+                await spread.go(to: place(0.3), animated: false)
+                await spread.go(to: place(0.6), animated: false)
+                _ = await spread.go(to: language == "he" ? .left : .right, options: .none)
+                ended = true
+            }
+            wait(30) { ended }
+            wait(1) { false }
+            XCTAssertEqual(scrollView.contentOffset.x, second + (language == "he" ? -1 : 1) * scrollView.bounds.width, accuracy: 1, language)
+            withExtendedLifetime(navigator) {}
+            window?.isHidden = true
+        }
+    }
+
+    /// A key held down asks for turns faster than they end: each one taken turns one page.
+    func testEveryTurnTakenWhileAKeyIsHeldTurnsAPage() throws {
         let (navigator, spread) = try open()
         let scrollView = spread.scrollView
-        let width = scrollView.bounds.width
-        _ = script("""
-        const scroll = window.scrollTo.bind(window);
-        window.scrollTo = (options) => {
-          scroll(options);
-          setTimeout(() => scroll({ left: \(6 * width), behavior: "instant" }), 0);
-        };
-        true
-        """, in: spread.webView)
-        var ended = false
-        Task { @MainActor in
-            _ = await navigator.goForward(options: .none)
-            ended = true
+        var asked = 0
+        var taken = 0
+        var ended = 0
+        while asked < 15 {
+            asked += 1
+            Task { @MainActor in
+                if await navigator.goForward(options: .none) { taken += 1 }
+                ended += 1
+            }
+            wait(0.035) { false }
         }
-        wait(30) { ended }
+        wait(30) { ended == asked }
         wait(1) { false }
-        XCTAssertEqual(scrollView.contentOffset.x, 6 * width, accuracy: 1)
+        XCTAssertGreaterThan(taken, 0)
+        XCTAssertEqual(scrollView.contentOffset.x, CGFloat(taken) * scrollView.bounds.width, accuracy: 1)
     }
 
     /// Hebrew is laid out right to left; Japanese across the page reads right to left but is laid out left to right.
