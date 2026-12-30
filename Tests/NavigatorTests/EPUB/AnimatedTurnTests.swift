@@ -73,15 +73,19 @@ final class AnimatedTurnTests: XCTestCase {
         return (navigator, spread)
     }
 
-    private func show(paragraphs: Int, language: String? = nil, reads: ReadiumShared.ReadingProgression = .ltr) throws -> EPUBNavigatorViewController {
-        let words = (0 ..< paragraphs).map { "<p>Paragraph \($0) of a chapter long enough to turn through.</p>" }.joined()
-        let page = "<!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Chapter</title></head><body>\(words)</body></html>"
+    private func show(paragraphs: Int..., language: String? = nil, reads: ReadiumShared.ReadingProgression = .ltr) throws -> EPUBNavigatorViewController {
+        let chapters = paragraphs.enumerated().map { index, count in
+            let words = (0 ..< count).map { "<p>Paragraph \($0) of a chapter long enough to turn through.</p>" }.joined()
+            return (href: "chapter\(index).html", page: "<!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Chapter</title></head><body>\(words)</body></html>")
+        }
         let publication = Publication(
             manifest: Manifest(
                 metadata: Metadata(title: "Reflowable", languages: language.map { [$0] } ?? [], readingProgression: reads),
-                readingOrder: [Link(href: "chapter.html", mediaType: .xhtml)]
+                readingOrder: chapters.map { Link(href: $0.href, mediaType: .xhtml) }
             ),
-            container: SingleResourceContainer(resource: DataResource(string: page), at: AnyURL(string: "chapter.html")!)
+            container: CompositeContainer(chapters.map {
+                SingleResourceContainer(resource: DataResource(string: $0.page), at: AnyURL(string: $0.href)!)
+            })
         )
         let navigator = try EPUBNavigatorViewController(
             publication: publication,
@@ -149,17 +153,11 @@ final class AnimatedTurnTests: XCTestCase {
         let width = scrollView.bounds.width
         var ended = false
         Task { @MainActor in
-            var trace = "RACE"
             for _ in 0 ..< 3 {
-                let turned = await navigator.goForward(options: .none)
-                trace += " \(turned)@\(Int(scrollView.contentOffset.x))"
+                _ = await navigator.goForward(options: .none)
             }
-            let moved = await spread.evaluateScript("(() => { const a = window.scrollX; window.scrollBy({ left: \(5 * width), behavior: 'instant' }); return a + '>' + window.scrollX; })()")
-            trace += " by \(moved)@\(Int(scrollView.contentOffset.x))"
-            let last = await spread.go(to: .right, options: .none)
-            let x = await spread.evaluateScript("window.scrollX")
-            trace += " \(last)@\(Int(scrollView.contentOffset.x)) script \(x) of \(Int(scrollView.contentSize.width))"
-            print(trace)
+            await spread.evaluateScript("window.scrollBy({ left: \(5 * width), behavior: 'instant' });")
+            _ = await spread.go(to: .right, options: .none)
             ended = true
         }
         wait(30) { ended }
@@ -226,6 +224,57 @@ final class AnimatedTurnTests: XCTestCase {
         Task { @MainActor in turned = await spread.go(to: .right, options: .animated) }
         wait(10) { turned != nil }
         XCTAssertEqual(turned, false, "the turn waited for the chapter to load")
+    }
+
+    /// A chapter whose load failed can have a scroll view many screens wide, its own or the page's before it in that web
+    /// view. The turn waited for its script for good, and the navigator took no turn after it (anyhoo#1663).
+    func testATurnLeavesAChapterWhoseLoadFailed() throws {
+        for forward in [true, false] {
+            delegate.opened = false
+            let navigator = try show(paragraphs: 1, 400, 1)
+            wait(120) { delegate.opened && !navigator.isNavigating }
+            XCTAssertEqual(shownSpread(in: navigator.view)?.spread.first.link.href, "chapter0.html")
+            EPUBNavigatorViewController.losesSpreadLoadMessages = { _, _ in true }
+            defer { EPUBNavigatorViewController.losesSpreadLoadMessages = nil }
+            XCTAssertEqual(turn(navigator, forward: true), true)
+
+            let failed = try XCTUnwrap(shownSpread(in: navigator.view), "no chapter on screen")
+            XCTAssertEqual(failed.spread.first.link.href, "chapter1.html")
+            let width = failed.scrollView.bounds.width
+            wait(120) { failed.scrollView.contentSize.width > 20 * width }
+            XCTAssertGreaterThan(failed.scrollView.contentSize.width, 20 * width, "the chapter has too few pages, so this proves nothing")
+            // Off its first page, so there are pages both ways.
+            failed.scrollView.setContentOffset(CGPoint(x: 2 * width, y: 0), animated: false)
+            XCTAssertFalse(failed.isSpreadLoaded)
+            try failed.webView(failed.webView, didFailProvisionalNavigation: XCTUnwrap(failed.ownLoad), withError: URLError(.cancelled))
+
+            XCTAssertEqual(turn(navigator, forward: forward), true, "the turn waited for a chapter whose load failed")
+            XCTAssertFalse(navigator.isNavigating)
+            XCTAssertEqual(shownSpread(in: navigator.view)?.spread.first.link.href, forward ? "chapter2.html" : "chapter0.html")
+            window?.isHidden = true
+        }
+    }
+
+    /// What the turn answered, nil if it hadn't in 10 s.
+    private func turn(_ navigator: EPUBNavigatorViewController, forward: Bool) -> Bool? {
+        var turned: Bool?
+        Task { @MainActor in
+            turned = forward ? await navigator.goForward(options: .animated) : await navigator.goBackward(options: .animated)
+        }
+        wait(10) { turned != nil }
+        return turned
+    }
+
+    /// The spread in the middle of the navigator, whichever are loaded beside it.
+    private func shownSpread(in view: UIView) -> EPUBReflowableSpreadView? {
+        let middle = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        func find(_ under: UIView) -> EPUBReflowableSpreadView? {
+            if let spread = under as? EPUBReflowableSpreadView {
+                return spread.convert(spread.bounds, to: view).contains(middle) ? spread : nil
+            }
+            return under.subviews.lazy.compactMap(find).first
+        }
+        return find(view)
     }
 
     func testATurnFromBetweenTwoPagesLandsOnAWholeOne() throws {
