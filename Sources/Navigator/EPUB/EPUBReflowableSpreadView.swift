@@ -580,7 +580,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             isOver = true
         }
         let limit = Date().addingTimeInterval(0.3)
-        while !isOver, !isCleared, Date() < limit {
+        while !isOver, !isCleared, !Task.isCancelled, Date() < limit {
             try? await Task.sleep(seconds: 0.005)
         }
         settling.cancel()
@@ -598,7 +598,9 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             let start = seen[2].boolValue ? max(0, scrollView.contentSize.width - scrollView.bounds.width) : 0
             let x = scrollView.contentOffset.x - start - CGFloat(seen[0].doubleValue)
             let y = scrollView.contentOffset.y - CGFloat(seen[1].doubleValue)
-            if abs(x) < 1, abs(y) < 1 || abs(y + scrollView.contentInset.top) < 1 { break }
+            // At an edge the scroll view goes on into its inset, which the script doesn't count.
+            let insets = [0, -scrollView.contentInset.top, scrollView.contentInset.bottom]
+            if abs(x) < 1, insets.contains(where: { abs(y - $0) < 1 }) { break }
             try? await Task.sleep(seconds: 0.01)
         }
         guard !isCleared, !Task.isCancelled else { return }
