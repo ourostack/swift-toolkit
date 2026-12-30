@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [ head-all, head-again ]
+        leg: [ head-all, head-again, before-again ]
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -21,6 +21,9 @@ jobs:
         run: |
           git checkout 4b90bfc7b90428feb36a24c53ea03e13d7d5b568 -- Sources
           rm Tests/NavigatorTests/EPUB/JumpDuringLoadTests.swift
+      - name: The sources before the last fixes
+        if: startsWith(matrix.leg, 'before')
+        run: git checkout fb9d65d37f678de854021ef70f45f6a4c653787f -- Sources
       - name: Test
         continue-on-error: true
         run: |
