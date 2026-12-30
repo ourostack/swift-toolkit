@@ -588,6 +588,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             try? await Task.sleep(seconds: 0.005)
         }
         settling.cancel()
+        print("RACE wait \(isOver ? "settled" : "RAN OUT") after \(Int((1 - limit.timeIntervalSinceNow) * 1000)) ms, native \(scrollView.contentOffset)")
     }
 
     private func lastMoveSettles() async {
@@ -623,6 +624,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// nil if the page didn't say.
     private func move(to location: PageLocation, animated: Bool, named name: String) async -> Bool? {
         if endHolding != nil { endHold(stop: "a move") }
+        print("RACE \(name) at \(scrollView.contentOffset)")
+        defer { print("RACE \(name) over at \(scrollView.contentOffset)") }
         placeChanges += 1
         nativeScroll.moveStarted(name)
         defer { nativeScroll.moveEnded(name, at: Date()) }

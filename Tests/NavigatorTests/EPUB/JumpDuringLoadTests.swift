@@ -264,6 +264,38 @@ final class JumpDuringLoadTests: XCTestCase {
         try assertPage(of: 0.8, in: navigator)
     }
 
+    func testProbeEdge() throws {
+        for delay in [0, 0.3, 0.6, 1.5] {
+            for edge in [PageLocation.start, .end] {
+                let navigator = try open(at: place(0.2), scroll: true)
+                var shown = false, went = false
+                navigator.spreadLoadChanged = { _, event in if event == .shown { shown = true } }
+                show(navigator)
+                wait(120) { shown && !navigator.isNavigating }
+                let chapter = try XCTUnwrap(spread(in: navigator.view), "no chapter on screen")
+                let began = Date()
+                let seen = chapter.scrollView.observe(\.contentOffset) { view, _ in
+                    print("RACE   \(Int(Date().timeIntervalSince(began) * 1000)) ms native at \(view.contentOffset.y)")
+                }
+                Task { @MainActor in
+                    await chapter.go(to: .locator(place(0.6)), animated: false)
+                    print("RACE   \(Int(Date().timeIntervalSince(began) * 1000)) ms first over")
+                    chapter.webView.evaluateJavaScript("for (const end = Date.now() + 4000; Date.now() < end;) {}", completionHandler: nil)
+                    if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1e9)) }
+                    await chapter.go(to: edge, animated: false)
+                    print("RACE   \(Int(Date().timeIntervalSince(began) * 1000)) ms edge over")
+                    went = true
+                }
+                wait(30) { went }
+                wait(6) { false }
+                seen.invalidate()
+                let bottom = chapter.scrollView.contentSize.height - chapter.scrollView.bounds.height, y = chapter.scrollView.contentOffset.y
+                let good = edge == .end ? y > bottom - 1 : y < 1
+                print("RACE edge \(edge) after \(delay) s: \(good ? "kept" : "UNDONE") at \(y) of \(bottom)")
+            }
+        }
+    }
+
     func testProbePairs() throws {
         let navigator = try jump([])
         let chapter = try XCTUnwrap(spread(in: navigator.view))

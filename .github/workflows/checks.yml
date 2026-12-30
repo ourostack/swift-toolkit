@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [ head-all, head-all2, head-pairs, before-pairs, head-late, before-late, head-end, before-end, head-turn, main-turn ]
+        leg: [ head-all, head-all2, head-edge, old-edge, before-edge, head-end, head-late, head-turn ]
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -20,6 +20,9 @@ jobs:
         if: startsWith(matrix.leg, 'before')
         run: |
           git checkout d42f0159cf115e6c713095367b179124ad214925 -- Sources
+      - name: The sources with the first wait
+        if: startsWith(matrix.leg, 'old')
+        run: git checkout 656395e6b3c299cd3b67c09ec05addd5c53d5eb9 -- Sources
       - name: The turn on main
         if: startsWith(matrix.leg, 'main')
         run: |
@@ -32,9 +35,10 @@ jobs:
           xcrun simctl list > /dev/null
           args="-only-testing:ReadiumNavigatorTests/AnimatedTurnTests/testATurnRightAfterAMoveCountsFromWhereItWent -test-iterations 80"
           case "${{ matrix.leg }}" in
-            *-all|*-all2) args="-only-testing:ReadiumNavigatorTests" ;;
+            *-all|*-all2) args="-only-testing:ReadiumNavigatorTests -skip-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testProbeEdge -skip-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testProbePairs" ;;
             *-again) args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests -test-iterations 4" ;;
             *-turn) args="-only-testing:ReadiumNavigatorTests/AnimatedTurnTests/testATurnLeavesAChapterWhoseLoadFailed -test-iterations 15" ;;
+            *-edge) args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testProbeEdge -only-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testAJumpToAnEdgeInScrollModeDoesNotWaitForABusyPage -test-iterations 3" ;;
             *-pairs) args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testProbePairs -test-iterations 3" ;;
             *-late) args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testAJumpRightAfterAnotherIsNotUndoneByALateReportOfTheFirst -test-iterations 10" ;;
             *-end) for i in 1 2 3; do yes > /dev/null & done; args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testAJumpToTheStartAsTheLoadMovesToTheEndIsWhereItEnds -test-iterations 40" ;;
@@ -43,7 +47,7 @@ jobs:
           xcodebuild test -scheme Readium-Package -destination "platform=iOS Simulator,name=iPhone 16 Pro" $args > full.log 2>&1
       - name: Result
         if: always()
-        run: grep -E "RACE|error:|Test Case .*(passed|failed)|with [0-9]+ failure|✘|TEST (FAILED|SUCCEEDED|BUILD)" full.log | grep -v "^ *$" | tail -600 | tee -a "$GITHUB_STEP_SUMMARY" result.txt
+        run: grep -E "RACE|error:|Test Case .*(passed|failed)|with [0-9]+ failure|✘|TEST (FAILED|SUCCEEDED|BUILD)" full.log | grep -v "^ *$" | tail -1500 | tee -a "$GITHUB_STEP_SUMMARY" result.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "result-${{ matrix.leg }}", path: "*.*t" }
