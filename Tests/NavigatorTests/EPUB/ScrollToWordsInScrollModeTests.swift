@@ -104,9 +104,9 @@ import WebKit
         await LineStartMove.run(jump, in: web, animated: false) { try? await web.evaluateJavaScript($0) }
     }
 
-    private static let toWords =
+    private nonisolated static let toWords =
         "readium.scrollToLocator({href: 'page.html', type: 'text/html', locations: {}, text: {highlight: 'Netherfield is let'}}, false)"
-    private static let toAnchor = "readium.scrollToId('there', false)"
+    private nonisolated static let toAnchor = "readium.scrollToId('there', false)"
 
     @Test(arguments: Text.allCases, [toWords, toAnchor])
     func theWordsStartTheScreen(text: Text, jump: String) async throws {
@@ -124,7 +124,10 @@ import WebKit
 
         // From past the words, back to them.
         _ = try await web.evaluateJavaScript("window.scrollBy(\(text.start[0] / 2), \(text.start[1] / 2)); true")
-        try await until { try await self.follows(web) && !self.isAt(self.place(web), text.start) }
+        try await until {
+            guard try await self.follows(web) else { return false }
+            return try await !self.isAt(self.place(web), text.start)
+        }
         _ = await go(jump, in: web)
         try await until { try await self.isAt(self.place(web), text.start) }
         let back = try await place(web)
