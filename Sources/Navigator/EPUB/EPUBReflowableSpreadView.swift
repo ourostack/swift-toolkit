@@ -193,7 +193,9 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
 
     override func go(to direction: EPUBSpreadView.Direction, options: NavigatorGoOptions) async -> Bool {
         endHold(stop: "a turn")
-        let jumpsBefore = jumps
+        // What was asked for before the turn. A chapter just come to is still to be put at its start or end.
+        let jumpsBefore = jumps + (isArriving ? 1 : 0)
+        let scriptsBefore = scriptsAsked
         placeChanges += 1
         guard !viewModel.scroll else {
             return await super.go(to: direction, options: options)
@@ -205,18 +207,26 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         // view, and its script never answers.
         if !isSpreadLoaded {
             guard !ownLoadFailed, target(of: direction, from: placeInScrollView) != nil else { return false }
-        } else {
-            await waitForJumpsUnderWay()
+            await spreadLoaded()
         }
+        await waitForJumpsUnderWay()
+        await waitForScripts(upTo: scriptsBefore)
+        // From here, a script asked for waits until the turn has landed.
+        let move = beginMove()
         guard let from = await placeOnceLanded() else {
             // The view was cleared: there is no page left to turn.
+            endMove(move)
             return true
         }
         // A jump made meanwhile is newer than the turn.
-        guard jumps == jumpsBefore else { return true }
+        guard jumps <= jumpsBefore else {
+            endMove(move)
+            return true
+        }
         // The load may have begun to hold the end while the turn waited for it.
         endHold(stop: "a turn")
         guard let target = target(of: direction, from: from) else {
+            endMove(move)
             return false
         }
 
@@ -229,13 +239,14 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         let turn = "a turn \(direction == .left ? "left" : "right")"
         nativeScroll.moveStarted(turn)
         defer { nativeScroll.moveEnded(turn, at: Date()) }
-        if !options.animated { landMove() }
+        if !options.animated { landMove(move) }
         await evaluateNow(target.script(animated: options.animated))
 
         if options.animated {
-            guard jumps == jumpsBefore else { return true }
+            endMove(move)
+            guard jumps <= jumpsBefore else { return true }
             await waitForScroll(to: target)
-            landMove()
+            landMove(beginMove())
         }
 
         return true
@@ -346,20 +357,36 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     private var landedMoves = 0
     /// The scripts asked for while a move lands, oldest first, each with the move it waits for.
     private var scriptsWaiting: [(move: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    /// The scripts asked for so far, and those of them not yet sent to the page.
+    private var scriptsAsked = 0
+    private var scriptsHeld: Set<Int> = []
+    /// When a script was last sent or answered, and the scroll view's moves before the first since the last jump. A
+    /// script can move the page too.
+    private var lastScript: (at: Date, scrollsBefore: Int)?
 
-    /// Lets the move just made land, and the scripts that wait for it run. A script can move the page too.
-    private func landMove() {
-        guard !viewModel.scroll else { return }
+    /// Has the scripts asked for from now on wait until `endMove`. Nil in scroll mode, where none waits.
+    private func beginMove() -> Int? {
+        guard !viewModel.scroll else { return nil }
         moves += 1
-        let move = moves
+        return moves
+    }
+
+    private func endMove(_ move: Int?) {
+        guard let move else { return }
+        landedMoves = max(landedMoves, move)
+        let ready = scriptsWaiting.filter { $0.move <= move }
+        scriptsWaiting.removeAll { $0.move <= move }
+        for script in ready {
+            script.continuation.resume()
+        }
+    }
+
+    /// Lets a move just made land, and then the scripts that wait for it run.
+    private func landMove(_ move: Int?) {
+        guard let move else { return }
         Task { @MainActor in
             _ = await placeOnceLanded()
-            landedMoves = max(landedMoves, move)
-            let ready = scriptsWaiting.filter { $0.move <= move }
-            scriptsWaiting.removeAll { $0.move <= move }
-            for script in ready {
-                script.continuation.resume()
-            }
+            endMove(move)
         }
     }
 
@@ -372,7 +399,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// Waits until the page's last move has landed. The user's own scroll has no landing to wait for.
     private func waitForLastMove() async {
         if landedMoves == moves, toldScrolls < scrolls, isSpreadLoaded, !isBetweenPages, !scrollView.isDragging, !scrollView.isDecelerating {
-            landMove()
+            landMove(beginMove())
         }
         if landedMoves < moves {
             await withCheckedContinuation { scriptsWaiting.append((moves, $0)) }
@@ -381,8 +408,29 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
 
     @discardableResult
     override func evaluateScript(_ script: String, inHREF href: AnyURL? = nil) async -> Result<Any, any Error> {
+        scriptsAsked += 1
+        let order = scriptsAsked
+        scriptsHeld.insert(order)
         await waitForLastMove()
-        return await super.evaluateScript(script, inHREF: href)
+        await spreadLoaded()
+        scriptsHeld.remove(order)
+        noteScript()
+        // Loaded, the spread sends it before anything else runs.
+        let result = await super.evaluateScript(script, inHREF: href)
+        noteScript()
+        return result
+    }
+
+    private func noteScript() {
+        lastScript = (Date(), lastScript?.scrollsBefore ?? scrolls)
+    }
+
+    /// Waits until the scripts asked for up to `order` have been sent, at most 2 s.
+    private func waitForScripts(upTo order: Int) async {
+        let limit = Date().addingTimeInterval(2)
+        while scriptsHeld.contains(where: { $0 <= order }), !isCleared, !Task.isCancelled, Date() < limit {
+            try? await Task.sleep(seconds: 0.005)
+        }
     }
 
     /// Runs a script that doesn't wait for the page's last move to land: the move's own, or one that watches it.
@@ -564,6 +612,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         moveRun += 1
         isMoving = true
         lastJumpEnded = nil
+        lastScript = nil
         isLoadingAgain = true
         waitingLocations = (unansweredLocations + waitingLocations).sorted { $0.order < $1.order }
         unansweredLocations.removeAll()
@@ -662,10 +711,14 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
                 report(navigator, spread.first.link.href, place)
             }
 
+            let number = beginMove()
             let found = await move(to: next.location, animated: next.animated, named: afterLoad ? "the load's move to \(place)" : "a move to \(place)")
-            guard run == moveRun else { break }
+            guard run == moveRun else {
+                endMove(number)
+                break
+            }
             lastJumpEnded = Date()
-            landMove()
+            landMove(number)
             if found == true {
                 lastLocation = next.location
                 unansweredLocations.removeAll { $0.order < next.order }
@@ -687,8 +740,9 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// When the page's last move to a location ended. Nil once the wait for it is over.
     private var lastJumpEnded: Date?
 
-    /// Waits until the page's last move has landed. After another jump, also until the page has drawn a few frames: what
-    /// it was told of the first can still be on its way. At most 1 s: a busy page couldn't make the next move either.
+    /// Waits until the page's last move has landed. After another jump, or a script that moved the page, also until the
+    /// page has drawn a few frames: what it was told of the first can still be on its way. At most 1 s: a busy page
+    /// couldn't make the next move either.
     private func waitBeforeJump() async {
         let isAfterJump = lastJumpEnded.map { Date().timeIntervalSince($0) < 1 } ?? false
         lastJumpEnded = nil
@@ -696,9 +750,13 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         var isOver = false
         let landing = Task { @MainActor in
             await waitForLastMove()
-            if isAfterJump, !isCleared, !Task.isCancelled {
+            let script = lastScript.flatMap { !viewModel.scroll && Date().timeIntervalSince($0.at) < 1 ? $0 : nil }
+            lastScript = nil
+            if isAfterJump || script != nil, !isCleared, !Task.isCancelled {
                 _ = await placeOnceLanded()
-                await drawFrames()
+                if isAfterJump || script?.scrollsBefore != scrolls {
+                    await drawFrames()
+                }
             }
             isOver = true
         }
@@ -709,11 +767,12 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         landing.cancel()
     }
 
-    /// Waits until the moves asked for before a turn have been made: the turn counts from there. A document that loads
+    /// Waits until the moves asked for before a turn have been made, however long the page takes: the turn counts from
+    /// there. One still to be asked for, in a chapter just come to, is waited for at most 2 s. A document that loads
     /// again may take long, and isn't waited for.
     private func waitForJumpsUnderWay() async {
         let limit = Date().addingTimeInterval(2)
-        while isMoving, !isLoadingAgain, !isCleared, !Task.isCancelled, Date() < limit {
+        while isMoving && !isLoadingAgain || isArriving && Date() < limit, !isCleared, !Task.isCancelled {
             try? await Task.sleep(seconds: 0.005)
         }
     }
