@@ -268,13 +268,17 @@ final class WarmPageHoldTests: XCTestCase {
 
     /// Serves nothing, so its page never comes up.
     private final class Silent: NSObject, WKURLSchemeHandler {
-        func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {}
+        private(set) var isAsked = false
+        func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+            isAsked = true
+        }
+
         func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
     }
 
-    private func makeSilentWebView() -> WKWebView {
+    private func makeSilentWebView(_ silent: Silent? = nil) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.setURLSchemeHandler(Silent(), forURLScheme: WarmWebView.scheme)
+        config.setURLSchemeHandler(silent ?? Silent(), forURLScheme: WarmWebView.scheme)
         let webView = WKWebView(frame: window.bounds, configuration: config)
         window.addSubview(webView)
         webView.load(URLRequest(url: WarmWebView.page))
@@ -296,12 +300,17 @@ final class WarmPageHoldTests: XCTestCase {
     }
 
     func testAPageThatStopsLoadingEndsTheHoldAndACancelledHoldNeverLoads() {
-        let webView = makeSilentWebView()
+        let silent = Silent()
+        let webView = makeSilentWebView(silent)
         var loads = 0
         var cancelledLoads = 0
         let hold = WarmPageHold(in: webView, limit: 60) { loads += 1 }
         let cancelled = WarmPageHold(in: webView, limit: 0.3) { cancelledLoads += 1 }
         cancelled.cancel()
+        // Stopped before WebKit has asked for the page, a web view says it is loading for good.
+        wait(30) { silent.isAsked }
+        XCTAssertTrue(silent.isAsked)
+        XCTAssertEqual(loads, 0)
         webView.stopLoading()
         wait(30) { loads > 0 }
         wait(0.5) { false }
