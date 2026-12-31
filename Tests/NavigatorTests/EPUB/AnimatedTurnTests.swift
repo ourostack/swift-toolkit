@@ -232,7 +232,12 @@ final class AnimatedTurnTests: XCTestCase {
         for forward in [true, false] {
             delegate.opened = false
             let navigator = try show(paragraphs: 1, 400, 1)
-            wait(120) { delegate.opened && !navigator.isNavigating }
+            // The navigator of the pass before can still report its place to the same delegate, and the scroll view of a
+            // chapter just loaded can still be wider than its one page.
+            wait(120) {
+                guard delegate.opened, !navigator.isNavigating, let first = shownSpread(in: navigator.view) else { return false }
+                return first.isSpreadLoaded && first.scrollView.contentSize.width == first.scrollView.bounds.width
+            }
             XCTAssertEqual(shownSpread(in: navigator.view)?.spread.first.link.href, "chapter0.html")
             EPUBNavigatorViewController.losesSpreadLoadMessages = { _, _ in true }
             defer { EPUBNavigatorViewController.losesSpreadLoadMessages = nil }
