@@ -207,8 +207,8 @@ public final class WarmWebView {
 @MainActor
 final class WarmPageHold {
     /// The longest a load is held. Past it the spread asks for its chapter anyway, so an app that watches for a stalled
-    /// load has one to watch.
-    static let limit: TimeInterval = 8
+    /// load has one to watch. Tests put it out of reach, so that only the page can end a hold.
+    static var limit: TimeInterval = 8
 
     static func isComingUp(in webView: WKWebView) -> Bool {
         webView.isLoading && webView.url == WarmWebView.page
@@ -250,6 +250,9 @@ final class WarmPageHold {
 final class WebViewSchemeSlot: NSObject, WKURLSchemeHandler {
     weak var server: WebViewServer?
 
+    /// Tests: called with the warm page's answer instead of giving it, to give it when they choose.
+    static var warmPageAnswerForTest: ((_ answer: @escaping @MainActor () -> Void) -> Void)?
+
     /// The server each request in progress was handed to, so WebKit's stop of it reaches that server even once the slot
     /// has let go of it (`WarmWebView.adopt`) or has the next navigator's (`WarmWebView.take`). WebKit throws when a
     /// stopped request is answered, which ends the app. Neither the request nor its server is held: an entry goes
@@ -265,9 +268,12 @@ final class WebViewSchemeSlot: NSObject, WKURLSchemeHandler {
             // text/plain against QuickLook's previewable types, and the first check in a process loads QuickLook, 2.6
             // to 3.1 s in the page process on CI with accessibility off (gatefold#1070). Here it is paid before the tap.
             let page = Data("<?xml version=\"1.0\" encoding=\"utf-8\"?><!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><meta charset=\"utf-8\"/></head><body></body></html>".utf8)
-            urlSchemeTask.didReceive(URLResponse(url: WarmWebView.page, mimeType: "application/xhtml+xml", expectedContentLength: page.count, textEncodingName: "utf-8"))
-            urlSchemeTask.didReceive(page)
-            urlSchemeTask.didFinish()
+            let answer: @MainActor () -> Void = {
+                urlSchemeTask.didReceive(URLResponse(url: WarmWebView.page, mimeType: "application/xhtml+xml", expectedContentLength: page.count, textEncodingName: "utf-8"))
+                urlSchemeTask.didReceive(page)
+                urlSchemeTask.didFinish()
+            }
+            if let hold = Self.warmPageAnswerForTest { hold(answer) } else { answer() }
             return
         }
         guard let server else {

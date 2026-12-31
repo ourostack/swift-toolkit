@@ -29,17 +29,21 @@ final class WarmPageHoldTests: XCTestCase {
         })
     )
 
+    private let limit = WarmPageHold.limit
     private let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
 
     override func setUp() {
         super.setUp()
         WebKitWarmth.warm()
         WarmWebView.shared.release()
+        WarmPageHold.limit = 3600
         window.isHidden = false
     }
 
     override func tearDown() {
         WarmWebView.shared.release()
+        WarmPageHold.limit = limit
+        WebViewSchemeSlot.warmPageAnswerForTest = nil
         window.subviews.forEach { $0.removeFromSuperview() }
         window.isHidden = true
         super.tearDown()
@@ -65,26 +69,20 @@ final class WarmPageHoldTests: XCTestCase {
         return view
     }
 
-    /// Waits for `spread`, held, to ask for its chapter, and expects it to as its warm page comes up: a hold that ran to
-    /// its limit instead would keep him from his page for 8 s.
-    private func expectAskedAsThePageComesUp(_ spread: EPUBSpreadView, _ what: String, line: UInt = #line) {
+    /// Waits for `spread`, held, to ask for its chapter, and expects its warm page to have ended the wait: the limit is
+    /// out of reach (`setUp`), so a finished page that ended no wait would leave the spread asking for nothing.
+    private func expectAskedOnceThePageIsUp(_ spread: EPUBSpreadView, _ what: String, line: UInt = #line) {
         XCTAssertNotNil(spread.warmPageHold, "premise: \(what) waits", line: line)
-        var pageUp: Date?
+        var pageUp = false
         let observation = spread.webView.observe(\.isLoading) { webView, _ in
             MainActor.assumeIsolated {
-                if pageUp == nil, !WarmPageHold.isComingUp(in: webView) { pageUp = Date() }
+                if !WarmPageHold.isComingUp(in: webView) { pageUp = true }
             }
         }
-        let began = Date()
         wait(120) { spread.ownLoad != nil }
-        let asked = Date()
         observation.invalidate()
         XCTAssertNotNil(spread.ownLoad, "\(what) never asked for its chapter", line: line)
-        guard let pageUp else {
-            // Only a machine so slow that the page took the whole limit may ask before the page is up.
-            return XCTAssertGreaterThan(asked.timeIntervalSince(began), WarmPageHold.limit - 1, "\(what) asked before its warm page was up", line: line)
-        }
-        XCTAssertLessThan(asked.timeIntervalSince(pageUp), 2, "\(what) asked long after its warm page was up", line: line)
+        XCTAssertTrue(pageUp, "\(what) asked before its warm page was up", line: line)
     }
 
     /// Fails while a spread asks for its chapter at once, on top of the warm page's load.
@@ -95,7 +93,7 @@ final class WarmPageHoldTests: XCTestCase {
         XCTAssertTrue(spread.webView === warm)
         XCTAssertNotNil(spread.warmPageHold)
         XCTAssertNil(spread.ownLoad, "it asked for its chapter while the warm page was loading")
-        expectAskedAsThePageComesUp(spread, "the first spread")
+        expectAskedOnceThePageIsUp(spread, "the first spread")
         XCTAssertNil(spread.warmPageHold)
         XCTAssertEqual(spread.ownLoadCommitted, false, "the warm page's commit was taken for the chapter's")
         XCTAssertTrue(spread.awaitsOwnCommit)
@@ -128,7 +126,7 @@ final class WarmPageHoldTests: XCTestCase {
         XCTAssertTrue(first.isCleared)
         let second = makeSpread(model, 1)
         XCTAssertTrue(second.webView === warm, "the next spread didn't take the web view let go")
-        expectAskedAsThePageComesUp(second, "the next spread")
+        expectAskedOnceThePageIsUp(second, "the next spread")
         wait(120) { second.ownLoadCommitted == true }
         XCTAssertEqual(second.ownLoadCommitted, true, "the next spread's chapter never committed")
         XCTAssertNil(first.ownLoad, "the spread let go asked for its chapter")
@@ -150,14 +148,17 @@ final class WarmPageHoldTests: XCTestCase {
         XCTAssertTrue(next.webView === webView)
         XCTAssertEqual(next.ownLoadCommitted, false)
         XCTAssertEqual(next.documentRequest, DocumentRequests.Request(reached: false, finished: false))
-        expectAskedAsThePageComesUp(next, "the next book's spread")
+        expectAskedOnceThePageIsUp(next, "the next book's spread")
         wait(120) { next.ownLoadCommitted == true }
         XCTAssertEqual(next.ownLoadCommitted, true, "the next book's chapter never committed")
     }
 
     /// From the moment the spread is laid out until its chapter commits, the app reads a chapter still to come: never
-    /// nil, which says the spread has no load of its own, and which an app waiting on the page takes for its end.
+    /// nil, which says the spread has no load of its own, and which an app waiting on the page takes for its end. The
+    /// warm page is answered only once the navigator has laid its spread out.
     func testWhileItWaitsTheAppReadsAChapterStillToCome() throws {
+        var answer: (@MainActor () -> Void)?
+        WebViewSchemeSlot.warmPageAnswerForTest = { answer = $0 }
         let warm = try XCTUnwrap(EPUBNavigatorViewController.prewarmWebView() as? WKWebView)
         let navigator = try EPUBNavigatorViewController(publication: publication, initialLocation: nil)
         var wrong: [String] = []
@@ -166,8 +167,8 @@ final class WarmPageHoldTests: XCTestCase {
         func look(_ load: EPUBNavigatorViewController.SpreadLoad, _ at: String) {
             if load.committed == nil { wrong.append("\(at): committed is nil") }
             if load.requestReached == nil || load.responseFinished == nil { wrong.append("\(at): the request is nil") }
-            if !events.contains(.requested), load.requestReached != false || load.responseFinished != false {
-                wrong.append("\(at): the request reached the server before it was made")
+            if !events.contains(.requested), load.committed != false || load.requestReached != false || load.responseFinished != false {
+                wrong.append("\(at): the load moved on before it was asked for")
             }
         }
         navigator.spreadLoadChanged = { load, event in
@@ -187,8 +188,10 @@ final class WarmPageHoldTests: XCTestCase {
         func load() -> EPUBNavigatorViewController.SpreadLoad? {
             navigator.spreadLoads.first { $0.webView === warm }
         }
-        wait(30) { load() != nil }
-        XCTAssertTrue(WarmPageHold.isComingUp(in: warm), "premise: the spread took the web view before its page was up")
+        wait(120) { load() != nil && answer != nil }
+        XCTAssertTrue(WarmPageHold.isComingUp(in: warm), "premise: the warm page still waits for its answer")
+        try look(XCTUnwrap(load(), "premise: the navigator's spread took the web view"), "before the page is answered")
+        try XCTUnwrap(answer, "premise: the warm page was asked for")()
         wait(120) {
             guard let load = load() else { return false }
             look(load, "between")
@@ -199,6 +202,39 @@ final class WarmPageHoldTests: XCTestCase {
         XCTAssertEqual(events.first, .began)
         XCTAssertTrue(readAsThePageCameUp, "premise: it was read as the warm page came up")
         XCTAssertEqual(wrong, [])
+    }
+
+    /// Taken down while it waits, a spread says in its last event that its chapter was never asked for; the next one, in
+    /// the same web view, tells of its own chapter only, and taken down later it keeps what it had reached.
+    func testASpreadTakenDownSaysHowFarItsOwnChapterGot() throws {
+        let navigator = try EPUBNavigatorViewController(publication: publication, initialLocation: nil)
+        var last: EPUBNavigatorViewController.SpreadLoad?
+        navigator.spreadLoadChanged = { load, event in
+            if event == .cleared { last = load }
+        }
+        _ = EPUBNavigatorViewController.prewarmWebView()
+        let model = makeModel()
+        let first = makeSpread(model)
+        first.delegate = navigator
+        XCTAssertNotNil(first.warmPageHold, "premise: it waits")
+        first.removeFromSuperview()
+        XCTAssertEqual(last?.committed, false)
+        XCTAssertEqual(last?.requestReached, false)
+        XCTAssertEqual(last?.responseFinished, false)
+
+        let second = makeSpread(model, 1)
+        second.delegate = navigator
+        XCTAssertTrue(second.webView === first.webView)
+        XCTAssertEqual(second.ownLoadCommitted, false)
+        XCTAssertEqual(second.documentRequest, DocumentRequests.Request(reached: false, finished: false))
+        wait(120) { second.ownLoadCommitted == true }
+        XCTAssertEqual(first.ownLoadCommitted, false, "it took the next spread's chapter for its own")
+        XCTAssertEqual(first.documentRequest, DocumentRequests.Request(reached: false, finished: false))
+        last = nil
+        second.removeFromSuperview()
+        XCTAssertEqual(last?.committed, true)
+        XCTAssertEqual(last?.requestReached, true)
+        model.reusableWebViews.drain()
     }
 
     /// A fixed layout takes no warm web view and has no load of its own, so it reads nil still.

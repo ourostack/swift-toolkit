@@ -152,19 +152,24 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 
         updateActivityIndicator()
         if WarmPageHold.isComingUp(in: webView) {
+            isStillToAsk = true
             warmPageHold = WarmPageHold(in: webView) { [weak self] in
-                // Let go of only once the chapter is asked for: until then the spread's load must read as still to come.
-                self?.loadSpread()
                 self?.warmPageHold = nil
+                self?.loadSpread()
+                self?.isStillToAsk = false
             }
         } else {
             loadSpread()
         }
     }
 
-    /// Set while this spread's load waits for its web view's warm page. Meanwhile the load reads as one still to come
-    /// (`ownLoadCommitted`, `documentRequest`), so an app waiting on it doesn't take the warm page's end for its end.
+    /// Set while this spread's load waits for its web view's warm page.
     private(set) var warmPageHold: WarmPageHold?
+
+    /// Whether the spread waits, or was taken down while it waited, to ask for its chapter. Its load then reads as one
+    /// still to come (`ownLoadCommitted`, `documentRequest`), so an app waiting on it doesn't take the warm page's end
+    /// for its end.
+    private var isStillToAsk = false
 
     /// For tests (`EPUBNavigatorViewController.losesSpreadLoadMessages`): the script's load messages never arrive.
     /// Asked at the first one, once the spread's navigator is its delegate.
@@ -254,7 +259,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     /// Whether the spread's own load has committed (`OwnLoad`); nil when the
     /// spread loads with no navigation of its own.
     var ownLoadCommitted: Bool? {
-        ownLoad == nil && warmPageHold == nil ? nil : ownLoadState.committed
+        ownLoad == nil && !isStillToAsk ? nil : ownLoadState.committed
     }
 
     /// Whether the spread's own load failed: unless it loads again, it never will be loaded.
@@ -266,9 +271,9 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     /// waits on one: whether it reached the navigator's server, and whether
     /// its response finished.
     var documentRequest: DocumentRequests.Request? {
-        warmPageHold == nil
-            ? viewModel.server.documentRequest(in: webView)
-            : DocumentRequests.Request(reached: false, finished: false)
+        isStillToAsk
+            ? DocumentRequests.Request(reached: false, finished: false)
+            : viewModel.server.documentRequest(in: webView)
     }
 
     /// How far the navigator's server got answering that request, and
