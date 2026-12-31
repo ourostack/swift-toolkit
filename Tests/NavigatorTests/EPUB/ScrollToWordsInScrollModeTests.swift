@@ -95,6 +95,15 @@ import WebKit
         ) as? [NSNumber]).map(\.intValue)
     }
 
+    /// WebKit can round a place by a point.
+    private func isAt(_ place: [Int], _ there: [Int]) -> Bool {
+        zip(place, there).allSatisfy { abs($0 - $1) <= 1 }
+    }
+
+    private func go(_ jump: String, in web: WKWebView) async -> Bool {
+        await LineStartMove.run(jump, in: web, animated: false) { try? await web.evaluateJavaScript($0) }
+    }
+
     private static let toWords =
         "readium.scrollToLocator({href: 'page.html', type: 'text/html', locations: {}, text: {highlight: 'Netherfield is let'}}, false)"
     private static let toAnchor = "readium.scrollToId('there', false)"
@@ -107,14 +116,22 @@ import WebKit
         try #require(sized, "the scroll view never took the page's size")
         try #require(try await place(web) == [0, 0], "the page didn't load at its start")
 
-        _ = try await web.evaluateJavaScript("\(jump); true")
+        let found = await go(jump, in: web)
+        #expect(found)
         let landed = try await place(web)
-        #expect(landed == text.start, "landed at \(landed), not where the words start")
+        #expect(isAt(landed, text.start), "landed at \(landed), not where the words start")
 
         // From past the words, back to them.
-        _ = try await web.evaluateJavaScript("window.scrollBy(\(text.start[0] / 2), \(text.start[1] / 2)); \(jump); true")
+        _ = try await web.evaluateJavaScript("window.scrollBy(\(text.start[0] / 2), \(text.start[1] / 2)); true")
+        await settle(web)
+        _ = await go(jump, in: web)
         let back = try await place(web)
-        #expect(back == text.start, "went back to \(back), not where the words start")
+        #expect(isAt(back, text.start), "went back to \(back), not where the words start")
+    }
+
+    /// Waits for the scroll view to be where the page is after the page scrolled itself.
+    private func settle(_ web: WKWebView) async {
+        try? await Task.sleep(nanoseconds: 300_000_000)
     }
 
     enum Vertical: CaseIterable {
@@ -138,7 +155,7 @@ import WebKit
     private static func longLines(_ text: Vertical) -> String {
         let blocks = (0 ..< 10).map { block -> String in
             switch block {
-            case 3: return "<div>x<a id=\"mark\"></a><span id=\"gone\" style=\"display: none\">hidden words</span></div>"
+            case 3: return "<div><i id=\"beside\">x</i><a id=\"mark\"></a><span id=\"gone\" style=\"display: none\">hidden words</span></div>"
             case 5: return "<div id=\"there\">Netherfield is let at last.</div>"
             case 7: return "<div><p style=\"margin: 0; padding-inline-start: 500px\">Low <b id=\"low\">Longbourn</b></p></div>"
             default: return "<div></div>"
@@ -159,43 +176,64 @@ import WebKit
         "readium.scrollToLocator({href: 'page.html', type: 'text/html', locations: {}, text: {highlight: '\(words)'}}, false)"
     }
 
-    private struct Box: Decodable {
-        let left, right, top, bottom, width, height: CGFloat
-    }
-
-    private func box(_ id: String, in web: WKWebView) async throws -> Box {
-        let json = try #require(try await web.evaluateJavaScript("""
+    /// Where a target starts on the screen, by the scroll view's own place: across from the side the page is read from,
+    /// and down from the top of the screen.
+    private func start(of id: String, _ text: Vertical, in web: WKWebView) async throws -> CGPoint {
+        let page = try #require(try await web.evaluateJavaScript("""
         (() => {
-          const b = document.getElementById("\(id)").getBoundingClientRect();
-          return JSON.stringify({left: b.left, right: b.right, top: b.top, bottom: b.bottom,
-                                 width: window.innerWidth, height: window.innerHeight});
+          const e = document.scrollingElement, b = document.getElementById("\(id)").getBoundingClientRect();
+          const x = window.scrollX + (\(text.isFromTheRight) ? e.scrollWidth - e.clientWidth : 0);
+          const y = window.scrollY + (\(text.isUpwards) ? e.scrollHeight - e.clientHeight : 0);
+          return [x + b.left, x + b.right, y + b.top, y + b.bottom];
         })()
-        """) as? String)
-        return try JSONDecoder().decode(Box.self, from: Data(json.utf8))
+        """) as? [NSNumber]).map { CGFloat($0.doubleValue) }
+        let scroll = web.scrollView
+        return CGPoint(
+            x: text.isFromTheRight ? scroll.contentOffset.x + scroll.bounds.width - page[1] : page[0] - scroll.contentOffset.x,
+            y: (text.isUpwards ? page[3] : page[2]) - scroll.contentOffset.y
+        )
     }
 
-    /// The first line goes to the side the page is read from, and its start is on the screen, wherever the page was.
-    @Test(arguments: Vertical.allCases)
-    func aLineLongerThanTheScreenShowsItsStart(text: Vertical) async throws {
+    /// The first line goes to the side the page is read from, and its start is on the screen where nothing covers it,
+    /// wherever the page was: a line at the very top of the page too, which clears what covers the screen only with the
+    /// page below its own top.
+    @Test(arguments: Vertical.allCases, [0, 44] as [CGFloat])
+    func aLineLongerThanTheScreenShowsItsStart(text: Vertical, covered: CGFloat) async throws {
         let (web, loaded) = await load(html: Self.longLines(text))
         defer { withExtendedLifetime(loaded) {} }
         let sized = await NativeSizeSettle.wait(for: web, scroll: true, limit: Self.sizeLimit)
         try #require(sized, "the scroll view never took the page's size")
+        let scroll = web.scrollView
+        scroll.contentInset = UIEdgeInsets(top: covered, left: 0, bottom: covered, right: 0)
 
-        // Along the line from its start: past it, just past it, and at it.
+        let height = scroll.bounds.height
+        let first = text.isUpwards ? scroll.contentSize.height - height : 0
         let along: CGFloat = text.isUpwards ? -1 : 1
-        for panned in [0, 5, 400] as [CGFloat] {
+        // Along the line from its start: before it, at it, just past it, and well past it.
+        for panned in [-covered, 0, 5, 400] {
             for (id, jump) in [
-                ("there", "readium.scrollToId('there', false)"), ("there", Self.toWords("Netherfield is let")),
+                ("there", "readium.scrollToId('there', false)"), ("there", Self.toWords("Netherfield is let at last.")),
                 ("low", "readium.scrollToId('low', false)"), ("low", Self.toWords("Longbourn")),
                 ("mark", "readium.scrollToId('mark', false)"),
             ] {
-                _ = try await web.evaluateJavaScript("window.scrollTo(0, 0); window.scrollBy(0, \(panned * along)); \(jump); true")
-                let box = try await box(id, in: web)
-                let side = text.isFromTheRight ? box.right - box.width : box.left
-                #expect(abs(side) <= 1.5, "\(jump) from \(panned): \(side) pt from the side the page is read from")
-                let start = text.isUpwards ? box.bottom : box.top
-                #expect(start >= -1.5 && start <= box.height + 1.5, "\(jump) from \(panned): starts at \(start), off the screen")
+                scroll.contentOffset = CGPoint(x: scroll.contentOffset.x, y: first + panned * along)
+                let before = try await start(of: id, text, in: web).y
+                let found = await go(jump, in: web)
+                #expect(found)
+                await settle(web)
+
+                let start = try await start(of: id, text, in: web)
+                #expect(abs(start.x) <= 1.5, "\(jump) from \(panned): \(start.x) pt from the side the page is read from")
+                // The first 6 pt of the line, or an anchor with nothing in it.
+                let letter: CGFloat = id == "mark" ? 0 : 6
+                func isClear(_ y: CGFloat, _ length: CGFloat) -> Bool {
+                    (text.isUpwards ? y - length : y) >= covered - 1.5
+                        && (text.isUpwards ? y : y + length) <= height - covered + 1.5
+                }
+                #expect(isClear(start.y, letter), "\(jump) from \(panned): starts at \(start.y), off the screen or covered")
+                if isClear(before, 30) {
+                    #expect(abs(start.y - before) <= 1.5, "\(jump) from \(panned): moved from \(before) to \(start.y), though it was clear")
+                }
             }
         }
     }
@@ -208,8 +246,16 @@ import WebKit
         let sized = await NativeSizeSettle.wait(for: web, scroll: true, limit: Self.sizeLimit)
         try #require(sized, "the scroll view never took the page's size")
         let there = text.isFromTheRight ? -600 : 600
-        _ = try await web.evaluateJavaScript("window.scrollTo(\(there), 0); readium.scrollToId('gone', false); true")
-        #expect(try await place(web) == [there, 0])
+        _ = try await web.evaluateJavaScript("window.scrollTo(\(there), 0); true")
+        await settle(web)
+        let from = web.scrollView.contentOffset
+        for _ in 0 ..< 3 {
+            let found = await go("readium.scrollToId('gone', false)", in: web)
+            #expect(found)
+            let stayed = try await place(web)
+            #expect(isAt(stayed, [there, 0]), "went to \(stayed)")
+            #expect(web.scrollView.contentOffset == from)
+        }
     }
 
     /// The load's move waits for the scroll view's size the way the page scrolls: across, in vertical text.

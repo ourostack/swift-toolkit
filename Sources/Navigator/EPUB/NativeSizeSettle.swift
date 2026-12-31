@@ -14,16 +14,19 @@ import WebKit
 /// loading (gatefold#1348). So a move is made once the scroll view has been as long as the page for a few looks: moved at
 /// the first, 1 of 100 still lost its place to the offset the scroll view sends with its new size.
 @MainActor enum NativeSizeSettle {
-    /// How long a move waits for a scroll view that never comes to the page's size, before it goes anyway.
-    static let limit: TimeInterval = 1
+    /// How long a move waits for a scroll view that never comes to the page's size, before it goes anyway. Only tests
+    /// change it.
+    static var limit: TimeInterval = 1
     /// How many looks in a row, a frame apart, must find it at the page's size.
     static let looks = 3
+    /// Tests only: a wait begins.
+    static var began: ((WKWebView) -> Void)?
 
     /// Waits until `webView`'s scroll view is as long as its page, the way the page scrolls: across in screens, and with
     /// `scroll` down, or across again in vertical text. True once it is, or when the page fits its view and has nowhere to
     /// scroll; false when `limit` ran out first or the page didn't answer.
     @discardableResult
-    static func wait(for webView: WKWebView, scroll: Bool, limit: TimeInterval = limit) async -> Bool {
+    static func wait(for webView: WKWebView, scroll: Bool, limit: TimeInterval? = nil) async -> Bool {
         let script = """
         (() => {
           const e = document.scrollingElement;
@@ -33,7 +36,8 @@ import WebKit
           return down ? [e.scrollHeight, e.clientHeight, 1] : [e.scrollWidth, e.clientWidth, 0];
         })()
         """
-        let deadline = Date().addingTimeInterval(limit)
+        began?(webView)
+        let deadline = Date().addingTimeInterval(limit ?? Self.limit)
         var matched = 0
         while !Task.isCancelled {
             guard

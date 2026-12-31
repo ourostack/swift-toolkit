@@ -21,6 +21,8 @@ final class OpenAtWordsInVerticalTextTests: XCTestCase {
         func navigator(_ navigator: Navigator, presentError error: NavigatorError) {}
     }
 
+    private let limit = NativeSizeSettle.limit
+
     override func setUp() {
         super.setUp()
         WebKitWarmth.warm()
@@ -28,6 +30,8 @@ final class OpenAtWordsInVerticalTextTests: XCTestCase {
 
     override func tearDown() {
         EPUBNavigatorViewController.reportsMoveAfterLoad = nil
+        NativeSizeSettle.began = nil
+        NativeSizeSettle.limit = limit
         super.tearDown()
     }
 
@@ -78,11 +82,14 @@ final class OpenAtWordsInVerticalTextTests: XCTestCase {
 
         var held: HeldSize?
         var widthAtTheMove: CGFloat?
-        navigator.spreadLoadChanged = { [weak navigator] _, event in
-            guard event == .loaded, held == nil, let navigator, let web = self.webView(in: navigator.view) else { return }
+        // Long enough for a crowded runner: the move goes once the width comes, not because the wait gave up.
+        NativeSizeSettle.limit = 60
+        NativeSizeSettle.began = { web in
+            guard held == nil else { return }
             held = HeldSize(web.scrollView, web.scrollView.bounds.size)
-            // Within the second the load's move waits at most, and after it would go without waiting.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { held?.release() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                MainActor.assumeIsolated { held?.release() }
+            }
         }
         EPUBNavigatorViewController.reportsMoveAfterLoad = { moved, _, _ in
             guard moved === navigator, let web = self.webView(in: navigator.view) else { return }
@@ -102,9 +109,14 @@ final class OpenAtWordsInVerticalTextTests: XCTestCase {
         // Long enough for a late size to have sent the page elsewhere.
         wait(1.5) { false }
         let web = try XCTUnwrap(webView(in: navigator.view))
-        let side = try XCTUnwrap(evaluate(
-            "window.innerWidth - document.getElementById('there').getBoundingClientRect().right", in: web
-        ) as? NSNumber).doubleValue
-        XCTAssertEqual(side, 0, accuracy: 30, "the words aren't at the side the page is read from")
+        let place = try XCTUnwrap(evaluate("""
+        (() => {
+          const e = document.scrollingElement, b = document.getElementById("there").getBoundingClientRect();
+          return [e.clientWidth - b.right, b.top, window.scrollX + e.scrollWidth - e.clientWidth];
+        })()
+        """, in: web) as? [NSNumber]).map(\.doubleValue)
+        XCTAssertEqual(place[0], 0, accuracy: 30, "the words aren't at the side the page is read from")
+        XCTAssertTrue((0 ..< 500).contains(place[1]), "the words start at \(place[1]), off the screen")
+        XCTAssertEqual(web.scrollView.contentOffset.x, place[2], accuracy: 2, "the scroll view isn't where the page is")
     }
 }

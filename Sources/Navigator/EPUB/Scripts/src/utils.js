@@ -202,6 +202,8 @@ export function isRTL() {
 }
 
 // Scroll to the given TagId in document and snap.
+//
+// In vertical text in scroll mode, returns where to scroll instead (`lineStart`).
 export function scrollToId(id, animated) {
   let element = document.getElementById(id);
   if (!element) {
@@ -246,6 +248,8 @@ export function scrollToPosition(position, dir, animated) {
 
 // Scrolls to the first occurrence of the given text snippet.
 //
+// In vertical text in scroll mode, returns where to scroll instead (`lineStart`).
+//
 // The expected text argument is a Locator object, as defined here:
 // https://readium.org/architecture/models/locators/
 export function scrollToLocator(locator, animated) {
@@ -253,10 +257,6 @@ export function scrollToLocator(locator, animated) {
   if (!range) {
     return false;
   }
-  return scrollToRange(range, animated);
-}
-
-function scrollToRange(range, animated) {
   return scrollToTarget(range, animated);
 }
 
@@ -268,40 +268,48 @@ function scrollToTarget(target, animated) {
   } else if (!isVerticalWritingMode()) {
     scrollTo({ top: rect.top + window.scrollY, animated });
   } else {
-    scrollToTargetInVerticalText(target, rect, animated);
+    return lineStart(target, rect);
   }
   return true;
 }
 
-// Lines of vertical text follow each other sideways: the target's first one
-// goes to the side the page is read from. The page moves up or down only when
-// the target starts off the screen.
-function scrollToTargetInVerticalText(target, rect, animated) {
+// Where the target's first line starts, for the app to scroll to: it knows how
+// much of the screen is covered, and can scroll past the ends of the page
+// (`LineStartMove.swift`). Distances are from the page's top left corner. `x` is
+// the scroll offset that puts the line at the side the page is read from.
+//
+// Returns true for a target that isn't displayed: it is nowhere on the page, so
+// there is nothing to scroll to.
+function lineStart(target, rect) {
   const lines = target.getClientRects();
   if (lines.length === 0 && isZeroRect(rect)) {
-    // Not displayed, so it is nowhere on the page.
-    return;
+    return true;
   }
 
+  const page = document.scrollingElement;
   const style = window.getComputedStyle(document.documentElement);
   const fromTheRight = style.getPropertyValue("writing-mode") == "vertical-rl";
-  const x = fromTheRight ? rect.right - getPageWidth() : rect.left;
-  const options = { left: x + window.scrollX, animated };
+  const upwards = style.getPropertyValue("direction") == "rtl";
+  // Offsets are negative on a page that starts at its right side or its end.
+  const originX = fromTheRight ? page.scrollWidth - page.clientWidth : 0;
+  const originY = upwards ? page.scrollHeight - page.clientHeight : 0;
+  const x = window.scrollX + originX;
+  const y = window.scrollY + originY;
 
   // A range can start with an empty box at the end of the line before.
   const line =
     Array.from(lines).find((l) => l.width && l.height) || lines[0] || rect;
   const start = Math.min(line.height, 24);
-  const top =
-    style.getPropertyValue("direction") == "rtl"
-      ? line.bottom - start
-      : line.top;
-  if (top < -1) {
-    options.top = top + window.scrollY;
-  } else if (top + start > window.innerHeight + 1) {
-    options.top = top + start - window.innerHeight + window.scrollY;
-  }
-  scrollTo(options);
+  const top = upwards ? line.bottom - start : line.top;
+  return {
+    x: x + (fromTheRight ? rect.right - page.clientWidth : rect.left),
+    top: y + top,
+    bottom: y + top + start,
+    upwards: upwards,
+    originX: originX,
+    width: page.scrollWidth,
+    height: page.scrollHeight,
+  };
 }
 
 function isZeroRect(rect) {
