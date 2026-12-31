@@ -16,8 +16,13 @@ private final class Gate {
     var isOpen: Bool
     /// Whether what it holds back is missing once it opens.
     var isMissing = false
-    init(isOpen: Bool) { self.isOpen = isOpen }
-    func open() { isOpen = true }
+    init(isOpen: Bool) {
+        self.isOpen = isOpen
+    }
+
+    func open() {
+        isOpen = true
+    }
 }
 
 /// A file read afresh each time it is served: `DataResource` keeps what it read first.
@@ -124,7 +129,9 @@ final class JumpDuringLoadTests: XCTestCase {
         )
         let scripts = ["held.js", "again/held.js"].map { path in
             SingleResourceContainer(resource: DataResource {
-                while isHeldAtOnce || path != "held.js", await held?.isOpen == false { try? await Task.sleep(nanoseconds: 10_000_000) }
+                while isHeldAtOnce || path != "held.js", await held?.isOpen == false {
+                    try? await Task.sleep(nanoseconds: 10_000_000)
+                }
                 return .success(Data("true;".utf8))
             }, at: AnyURL(string: path)!)
         }
@@ -323,7 +330,9 @@ final class JumpDuringLoadTests: XCTestCase {
         let gate = Gate(isOpen: false)
         let navigator = try open(at: place(0, in: 1), chapters: 2) { url in
             guard url.string == "chapter0.html" else { return }
-            while await !gate.isOpen { try? await Task.sleep(nanoseconds: 10_000_000) }
+            while await !gate.isOpen {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
         }
         show(navigator)
         wait(120) { navigator.spreadLoads.contains(where: \.isLoaded) && !navigator.isNavigating }
@@ -379,7 +388,9 @@ final class JumpDuringLoadTests: XCTestCase {
             let gate = Gate(isOpen: isLoaded)
             let navigator = try open(at: place(0, in: 1), chapters: 2) { url in
                 guard url.string == "chapter0.html" else { return }
-                while await !gate.isOpen { try? await Task.sleep(nanoseconds: 10_000_000) }
+                while await !gate.isOpen {
+                    try? await Task.sleep(nanoseconds: 10_000_000)
+                }
             }
             show(navigator)
             func before() -> EPUBReflowableSpreadView? {
@@ -585,7 +596,7 @@ final class JumpDuringLoadTests: XCTestCase {
             let navigator = try open(at: place(0.6), held: gate)
             var loads = 0, isReloaded = false, shownAt: CGFloat?, loadsWhenShown = 0
             func reload(after delay: TimeInterval) {
-                guard !isReloaded, let chapter = self.spread(in: navigator.view) else { return }
+                guard !isReloaded, let chapter = spread(in: navigator.view) else { return }
                 isReloaded = true
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
@@ -707,7 +718,9 @@ final class JumpDuringLoadTests: XCTestCase {
         for isMissing in [false, true] {
             let gate = Gate(isOpen: false), document = Gate(isOpen: true)
             let (navigator, chapter) = try reloadHeld(from: 0.2, by: gate) { _ in
-                while await !document.isOpen { try await Task.sleep(nanoseconds: 10_000_000) }
+                while await !document.isOpen {
+                    try await Task.sleep(nanoseconds: 10_000_000)
+                }
                 if await document.isMissing { throw URLError(.resourceUnavailable) }
             }
             defer { gate.isOpen = true }
@@ -811,7 +824,9 @@ final class JumpDuringLoadTests: XCTestCase {
             defer { gate.isOpen = true }
             let navigator = try open(at: place(0), isFixed: true) { _ in
                 await asked.open()
-                while await !gate.isOpen { try await Task.sleep(nanoseconds: 10_000_000) }
+                while await !gate.isOpen {
+                    try await Task.sleep(nanoseconds: 10_000_000)
+                }
             }
             show(navigator)
             wait(60) { asked.isOpen }
