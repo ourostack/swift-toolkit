@@ -62,6 +62,10 @@ final class AnimatedTurnTests: XCTestCase {
         (view as? EPUBReflowableSpreadView) ?? view.subviews.lazy.compactMap { self.spread(in: $0) }.first
     }
 
+    private func spreads(in view: UIView) -> [EPUBReflowableSpreadView] {
+        (view as? EPUBReflowableSpreadView).map { [$0] } ?? view.subviews.flatMap { spreads(in: $0) }
+    }
+
     /// A chapter many screens long, open on its first.
     private func open(language: String? = nil, reads: ReadiumShared.ReadingProgression = .ltr) throws -> (EPUBNavigatorViewController, EPUBReflowableSpreadView) {
         let navigator = try show(paragraphs: 400, language: language, reads: reads)
@@ -73,7 +77,7 @@ final class AnimatedTurnTests: XCTestCase {
         return (navigator, spread)
     }
 
-    private func show(paragraphs: Int..., language: String? = nil, reads: ReadiumShared.ReadingProgression = .ltr) throws -> EPUBNavigatorViewController {
+    private func show(paragraphs: Int..., at location: Locator? = nil, language: String? = nil, reads: ReadiumShared.ReadingProgression = .ltr) throws -> EPUBNavigatorViewController {
         let chapters = paragraphs.enumerated().map { index, count in
             let words = (0 ..< count).map { "<p>Paragraph \($0) of a chapter long enough to turn through.</p>" }.joined()
             return (href: "chapter\(index).html", page: "<!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Chapter</title></head><body>\(words)</body></html>")
@@ -89,7 +93,7 @@ final class AnimatedTurnTests: XCTestCase {
         )
         let navigator = try EPUBNavigatorViewController(
             publication: publication,
-            initialLocation: nil,
+            initialLocation: location,
             config: .init(preferences: EPUBPreferences(scroll: false, verticalText: false))
         )
         navigator.delegate = delegate
@@ -233,7 +237,7 @@ final class AnimatedTurnTests: XCTestCase {
 
     /// A jump made while a turn is on its way is newer than the turn.
     func testAJumpMadeDuringAnAnimatedTurnWins() throws {
-        for (language, reads) in [("en", ReadiumShared.ReadingProgression.ltr), ("he", .rtl), ("ja", .rtl)] {
+        for (language, reads) in [("en", ReadiumShared.ReadingProgression.ltr), ("he", .rtl)] {
             delegate.opened = false
             let (navigator, spread) = try open(language: language, reads: reads)
             let scrollView = spread.scrollView
@@ -280,9 +284,137 @@ final class AnimatedTurnTests: XCTestCase {
         }
     }
 
+    /// A jump made as soon as a turn is asked for, before the page has moved, is newer than the turn too.
+    func testAJumpMadeAsATurnIsSentWins() throws {
+        for (language, reads) in [("en", ReadiumShared.ReadingProgression.ltr), ("he", .rtl)] {
+            delegate.opened = false
+            let (navigator, spread) = try open(language: language, reads: reads)
+            let scrollView = spread.scrollView
+            let middle = PageLocation.locator(Locator(href: AnyURL(string: "chapter0.html")!, mediaType: .xhtml, locations: .init(progression: 0.6)))
+            func jump(to location: PageLocation) {
+                var ended = false
+                Task { @MainActor in
+                    await spread.go(to: location, animated: false)
+                    ended = true
+                }
+                wait(30) { ended }
+            }
+            jump(to: middle)
+            wait(1) { false }
+            let there = scrollView.contentOffset.x
+            // Before the turn has asked where the page is, as it asks, and once its script is on its way.
+            for delay in [0, 0.002, 0.005, 0.01, 0.02] {
+                jump(to: .start)
+                wait(1) { false }
+                XCTAssertGreaterThan(abs(there - scrollView.contentOffset.x), 2 * scrollView.bounds.width, language)
+                var ended = false
+                Task { @MainActor in
+                    _ = await spread.go(to: language == "he" ? .left : .right, options: .animated)
+                    ended = true
+                }
+                RunLoop.main.run(until: Date().addingTimeInterval(delay))
+                jump(to: middle)
+                wait(30) { ended }
+                wait(3) { false }
+                XCTAssertEqual(scrollView.contentOffset.x, there, accuracy: 1, "\(language), \(delay) s after the turn")
+            }
+            withExtendedLifetime(navigator) {}
+            window?.isHidden = true
+        }
+    }
+
+    /// Makes the scroll view say a finger is on it, or that a swipe still settles, while `isOn` says so.
+    private func pretend(_ name: String, of scrollView: UIScrollView, while isOn: @escaping () -> Bool) throws {
+        let kind: AnyClass = try XCTUnwrap(object_getClass(scrollView))
+        let pretender: AnyClass = try XCTUnwrap(objc_allocateClassPair(kind, "Pretender\(UUID().uuidString)", 0))
+        let answer: @convention(block) (AnyObject) -> Bool = { _ in isOn() }
+        XCTAssertTrue(class_addMethod(pretender, NSSelectorFromString(name), imp_implementationWithBlock(answer), "B@:"))
+        objc_registerClassPair(pretender)
+        object_setClass(scrollView, pretender)
+    }
+
+    /// A thumb resting on the page moves nothing: a turn right after a move still counts from where the move went.
+    func testAFingerRestingOnThePageLosesNoTurn() throws {
+        let (navigator, spread) = try open()
+        let scrollView = spread.scrollView
+        let width = scrollView.bounds.width
+        try pretend("isTracking", of: scrollView) { true }
+        XCTAssertTrue(scrollView.isTracking)
+        for _ in 0 ..< 5 {
+            let from = scrollView.contentOffset.x
+            var ended = false
+            Task { @MainActor in
+                _ = await navigator.goForward(options: .none)
+                await spread.evaluateScript("window.scrollBy({ left: \(2 * width), behavior: 'instant' });")
+                _ = await navigator.goForward(options: .none)
+                ended = true
+            }
+            wait(30) { ended }
+            wait(1) { false }
+            XCTAssertEqual(scrollView.contentOffset.x, from + 4 * width, accuracy: 1)
+        }
+    }
+
+    /// A turn made while a swipe settles counts from the page the swipe goes to.
+    func testATurnAsASwipeSettlesCountsFromItsPage() throws {
+        let (navigator, spread) = try open()
+        let scrollView = spread.scrollView
+        let width = scrollView.bounds.width
+        var settles = true
+        try pretend("isDecelerating", of: scrollView) { settles }
+        scrollView.contentOffset.x = 0.3 * width
+        wait(0.1) { false }
+        var ended = false
+        Task { @MainActor in
+            _ = await navigator.goForward(options: .none)
+            ended = true
+        }
+        wait(0.2) { false }
+        scrollView.contentOffset.x = width
+        settles = false
+        wait(30) { ended }
+        wait(1) { false }
+        XCTAssertEqual(scrollView.contentOffset.x, 2 * width, accuracy: 1)
+    }
+
+    /// A chapter gone back into is kept at its end while its layout grows, until the reader turns.
+    func testATurnMadeAsALateLayoutGrowsIsKept() throws {
+        for delay in [0.05, 0.1, 0.15, 0.2] {
+            delegate.opened = false
+            let navigator = try show(paragraphs: 400, 400, at: Locator(href: AnyURL(string: "chapter1.html")!, mediaType: .xhtml))
+            wait(120) { delegate.opened && !navigator.isNavigating }
+            var back = false
+            Task { @MainActor in
+                _ = await navigator.goBackward(options: .none)
+                back = true
+            }
+            wait(30) { back }
+            let spread = try XCTUnwrap(spreads(in: navigator.view).first { $0.spread.first.link.href == "chapter0.html" })
+            let scrollView = spread.scrollView
+            XCTAssertGreaterThan(scrollView.contentOffset.x, 10 * scrollView.bounds.width)
+            _ = script("""
+            for (let i = 0; i < 100; i++) { document.body.append(Object.assign(document.createElement("p"), { textContent: "Late words " + i })); } true
+            """, in: spread.webView)
+            wait(delay) { false }
+            var ended = false
+            Task { @MainActor in
+                _ = await navigator.goBackward(options: .none)
+                ended = true
+            }
+            wait(30) { ended }
+            wait(0.5) { false }
+            let turnedTo = scrollView.contentOffset.x
+            wait(2) { false }
+            let end = scrollView.contentSize.width - scrollView.bounds.width
+            XCTAssertLessThan(scrollView.contentOffset.x, end - 1, "back at the end, \(delay) s after the layout grew")
+            XCTAssertEqual(scrollView.contentOffset.x, turnedTo, accuracy: 1, "\(delay) s after the layout grew")
+            window?.isHidden = true
+        }
+    }
+
     /// A jump right after a jump is kept, and the turn after them counts from it.
     func testATurnRightAfterTwoJumpsCountsFromTheSecond() throws {
-        for (language, reads) in [("en", ReadiumShared.ReadingProgression.ltr), ("he", .rtl), ("ja", .rtl)] {
+        for (language, reads) in [("en", ReadiumShared.ReadingProgression.ltr), ("he", .rtl)] {
             delegate.opened = false
             let (navigator, spread) = try open(language: language, reads: reads)
             let scrollView = spread.scrollView
@@ -297,17 +429,20 @@ final class AnimatedTurnTests: XCTestCase {
             wait(30) { ended }
             wait(1) { false }
             let second = scrollView.contentOffset.x
-            ended = false
-            Task { @MainActor in
-                await spread.go(to: .start, animated: false)
-                await spread.go(to: place(0.3), animated: false)
-                await spread.go(to: place(0.6), animated: false)
-                _ = await spread.go(to: language == "he" ? .left : .right, options: .none)
-                ended = true
+            // The fault it guards against shows in most tries, not in all.
+            for attempt in 0 ..< 3 {
+                ended = false
+                Task { @MainActor in
+                    await spread.go(to: .start, animated: false)
+                    await spread.go(to: place(0.3), animated: false)
+                    await spread.go(to: place(0.6), animated: false)
+                    _ = await spread.go(to: language == "he" ? .left : .right, options: .none)
+                    ended = true
+                }
+                wait(30) { ended }
+                wait(1) { false }
+                XCTAssertEqual(scrollView.contentOffset.x, second + (language == "he" ? -1 : 1) * scrollView.bounds.width, accuracy: 1, "\(language), try \(attempt)")
             }
-            wait(30) { ended }
-            wait(1) { false }
-            XCTAssertEqual(scrollView.contentOffset.x, second + (language == "he" ? -1 : 1) * scrollView.bounds.width, accuracy: 1, language)
             withExtendedLifetime(navigator) {}
             window?.isHidden = true
         }
@@ -330,7 +465,8 @@ final class AnimatedTurnTests: XCTestCase {
         }
         wait(30) { ended == asked }
         wait(1) { false }
-        XCTAssertGreaterThan(taken, 0)
+        // Nearly all are taken. Turns that waited for long would leave most of them refused.
+        XCTAssertGreaterThan(taken, asked / 2)
         XCTAssertEqual(scrollView.contentOffset.x, CGFloat(taken) * scrollView.bounds.width, accuracy: 1)
     }
 

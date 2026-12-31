@@ -205,6 +205,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
 
     override func go(to direction: EPUBSpreadView.Direction, options: NavigatorGoOptions) async -> Bool {
         endHold(stop: "a turn")
+        let jumpsBefore = jumps
         guard !viewModel.scroll else {
             return await super.go(to: direction, options: options)
         }
@@ -220,6 +221,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             // The view was cleared: there is no page left to turn.
             return true
         }
+        // A jump made meanwhile is newer than the turn.
+        guard jumps == jumpsBefore else { return true }
         guard let target = target(of: direction, from: from) else {
             return false
         }
@@ -237,6 +240,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         await evaluateNow(target.script(animated: options.animated))
 
         if options.animated {
+            guard jumps == jumpsBefore else { return true }
             await waitForScroll(to: target)
             landMove()
         }
@@ -271,13 +275,14 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     ///
     /// The scroll view follows the page's script a moment late, and then tells
     /// the page where it is. A turn counted before that would be lost, and a
-    /// page moved before that goes back (anyhoo#1679). At most 1 s, and 0.3 s
-    /// out of a window, where the scroll view doesn't follow.
+    /// page moved before that goes back (anyhoo#1679). A swipe lands once its
+    /// page has settled. At most 1 s, and 0.3 s under a moving finger or out of
+    /// a window, where the scroll view doesn't follow.
     ///
     /// The page says how it is laid out: a horizontal Japanese book reads right
     /// to left, but its columns go left to right.
     private func placeOnceLanded() async -> Place? {
-        let limit = Date().addingTimeInterval(window == nil ? 0.3 : 1)
+        let began = Date()
         while true {
             let result = await evaluateNow("""
             (function () {
@@ -291,11 +296,10 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             }
             let end = max(0, scrollView.contentSize.width - scrollView.bounds.width)
             let place = (scriptX: CGFloat(seen[0].doubleValue), rtl: seen[1].boolValue)
-            // A finger moves the page all the time.
-            guard Date() < limit, !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating else {
+            guard Date().timeIntervalSince(began) < (window == nil || isDragged ? 0.3 : 1) else {
                 return place
             }
-            if abs(place.scriptX + (place.rtl ? end : 0) - scrollView.contentOffset.x) >= 1 {
+            if scrollView.isDecelerating || abs(place.scriptX + (place.rtl ? end : 0) - scrollView.contentOffset.x) >= 1 {
                 try? await Task.sleep(seconds: 0.005)
             } else if toldScrolls < scrolls {
                 // Then the page is asked again: it hears its place before the question.
@@ -304,6 +308,11 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
                 return place
             }
         }
+    }
+
+    /// A finger is moving the page.
+    private var isDragged: Bool {
+        scrollView.isDragging && !scrollView.isDecelerating
     }
 
     /// The scroll view's moves so far, and how many of them the page is sure to have been told of.
@@ -328,6 +337,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
 
     // MARK: - Scripts right after a move
 
+    /// The jumps to a location so far.
+    private var jumps = 0
     /// The page's moves so far, and the last one known to have landed.
     private var moves = 0
     private var landedMoves = 0
@@ -356,14 +367,19 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         return abs(scrollView.contentOffset.x - target.x) >= 1
     }
 
-    @discardableResult
-    override func evaluateScript(_ script: String, inHREF href: AnyURL? = nil) async -> Result<Any, any Error> {
-        if landedMoves == moves, toldScrolls < scrolls, isSpreadLoaded, !isBetweenPages {
+    /// Waits until the page's last move has landed. The user's own scroll has no landing to wait for.
+    private func waitForLastMove() async {
+        if landedMoves == moves, toldScrolls < scrolls, isSpreadLoaded, !isBetweenPages, !scrollView.isDragging, !scrollView.isDecelerating {
             landMove()
         }
         if landedMoves < moves {
             await withCheckedContinuation { scriptsWaiting.append((moves, $0)) }
         }
+    }
+
+    @discardableResult
+    override func evaluateScript(_ script: String, inHREF href: AnyURL? = nil) async -> Result<Any, any Error> {
+        await waitForLastMove()
         return await super.evaluateScript(script, inHREF: href)
     }
 
@@ -436,12 +452,15 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
                 case .wait:
                     break
                 case .scrollToTheEnd:
+                    // What ends the hold while it waits is newer than its scroll.
+                    await waitForLastMove()
+                    guard !Task.isCancelled else { return }
                     held += 1
                     endHoldCount = held
                     log(.info, "end hold: the content laid out to \(Int(w)) pt after the load went to the end; to the end again (\(held))")
                     let name = "the end hold's scroll to the end (\(held))"
                     nativeScroll.moveStarted(name)
-                    _ = await scroll(toProgression: 1, animated: false)
+                    await evaluateNow(scriptScrolling(toProgression: 1, animated: false))
                     nativeScroll.moveEnded(name, at: Date())
                     guard !Task.isCancelled else { return }
                     await logPageWidths("after its scroll to the end (\(held))")
@@ -527,7 +546,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             return
         }
 
-        // An animated turn on its way gives way to a newer move.
+        // A turn on its way gives way to a newer move.
+        jumps += 1
         scrollDidEnd()
         nativeScroll.moveStarted(name)
         switch location {
@@ -699,10 +719,13 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             scrollView.contentOffset = contentOffset
             return true
         } else {
-            let dir = viewModel.readingProgression.rawValue
-            await evaluateScript("readium.scrollToPosition(\'\(progression)\', \'\(dir)\', \(animated))")
+            await evaluateScript(scriptScrolling(toProgression: progression, animated: animated))
             return true
         }
+    }
+
+    private func scriptScrolling(toProgression progression: Double, animated: Bool) -> String {
+        "readium.scrollToPosition('\(progression)', '\(viewModel.readingProgression.rawValue)', \(animated))"
     }
 
     /// Scrolls at the tag with ID `tagID`.
