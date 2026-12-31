@@ -391,6 +391,7 @@ final class AnimatedTurnTests: XCTestCase {
             wait(30) { back }
             let spread = try XCTUnwrap(spreads(in: navigator.view).first { $0.spread.first.link.href == "chapter0.html" })
             let scrollView = spread.scrollView
+            wait(10) { scrollView.contentOffset.x > 10 * scrollView.bounds.width }
             XCTAssertGreaterThan(scrollView.contentOffset.x, 10 * scrollView.bounds.width)
             _ = script("""
             for (let i = 0; i < 100; i++) { document.body.append(Object.assign(document.createElement("p"), { textContent: "Late words " + i })); } true
