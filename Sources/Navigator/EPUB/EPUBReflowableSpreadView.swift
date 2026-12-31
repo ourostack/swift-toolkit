@@ -866,7 +866,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         while !isCleared {
             guard let y = await (try? evaluateScript("window.scrollY").get()) as? NSNumber else { return }
             let distance = scrollView.contentOffset.y - CGFloat(y.doubleValue)
-            if abs(distance) < 1 || abs(distance + scrollView.contentInset.top) < 1 { break }
+            // Only at the start is the scroll view in its inset. Further on, that far apart is a scroll still to come.
+            if abs(distance) < 1 || (y.doubleValue < 1 && abs(distance + scrollView.contentInset.top) < 1) { break }
             let end = limit ?? Date().addingTimeInterval(0.3)
             limit = end
             guard Date() < end else { break }
