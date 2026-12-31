@@ -208,8 +208,7 @@ export function scrollToId(id, animated) {
     return false;
   }
 
-  scrollToRect(element.getBoundingClientRect(), animated);
-  return true;
+  return scrollToTarget(element, animated);
 }
 
 // Position must be in the range [0 - 1], 0-100%.
@@ -258,24 +257,55 @@ export function scrollToLocator(locator, animated) {
 }
 
 function scrollToRange(range, animated) {
-  return scrollToRect(range.getBoundingClientRect(), animated);
+  return scrollToTarget(range, animated);
 }
 
-function scrollToRect(rect, animated) {
-  if (isScrollModeEnabled()) {
-    if (!isVerticalWritingMode()) {
-      scrollTo({ top: rect.top + window.scrollY, animated });
-    } else {
-      // Lines of vertical text follow each other sideways: the first one goes
-      // to the side the page is read from.
-      const x = isRTL() ? rect.right - getPageWidth() : rect.left;
-      scrollTo({ left: x + window.scrollX, animated });
-    }
-  } else {
+// `target` is an element or a range.
+function scrollToTarget(target, animated) {
+  const rect = target.getBoundingClientRect();
+  if (!isScrollModeEnabled()) {
     scrollTo({ left: snapOffset(rect.left + window.scrollX), animated });
+  } else if (!isVerticalWritingMode()) {
+    scrollTo({ top: rect.top + window.scrollY, animated });
+  } else {
+    scrollToTargetInVerticalText(target, rect, animated);
+  }
+  return true;
+}
+
+// Lines of vertical text follow each other sideways: the target's first one
+// goes to the side the page is read from. The page moves up or down only when
+// the target starts off the screen.
+function scrollToTargetInVerticalText(target, rect, animated) {
+  const lines = target.getClientRects();
+  if (lines.length === 0 && isZeroRect(rect)) {
+    // Not displayed, so it is nowhere on the page.
+    return;
   }
 
-  return true;
+  const style = window.getComputedStyle(document.documentElement);
+  const fromTheRight = style.getPropertyValue("writing-mode") == "vertical-rl";
+  const x = fromTheRight ? rect.right - getPageWidth() : rect.left;
+  const options = { left: x + window.scrollX, animated };
+
+  // A range can start with an empty box at the end of the line before.
+  const line =
+    Array.from(lines).find((l) => l.width && l.height) || lines[0] || rect;
+  const start = Math.min(line.height, 24);
+  const top =
+    style.getPropertyValue("direction") == "rtl"
+      ? line.bottom - start
+      : line.top;
+  if (top < -1) {
+    options.top = top + window.scrollY;
+  } else if (top + start > window.innerHeight + 1) {
+    options.top = top + start - window.innerHeight + window.scrollY;
+  }
+  scrollTo(options);
+}
+
+function isZeroRect(rect) {
+  return !rect.left && !rect.top && !rect.width && !rect.height;
 }
 
 // Returns false if the page is already at the left-most scroll offset.

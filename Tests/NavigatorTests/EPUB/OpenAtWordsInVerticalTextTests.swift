@@ -1,0 +1,110 @@
+//
+//  Copyright 2026 Readium Foundation. All rights reserved.
+//  Use of this source code is governed by the BSD-style license
+//  available in the top-level LICENSE file of the project.
+//
+
+@testable import ReadiumNavigator
+import ReadiumShared
+import UIKit
+import WebKit
+import XCTest
+
+/// A book in vertical text opened at words or at an anchor opens there and stays there, though its scroll view is late to
+/// take the chapter's width (ourostack/anyhoo#1709). The load's move waited for the height, which vertical text fills
+/// at once.
+///
+/// An XCTest case, as the other tests that wait on WebKit are (`WarmWebViewPageTests`).
+@MainActor
+final class OpenAtWordsInVerticalTextTests: XCTestCase {
+    private final class Delegate: EPUBNavigatorDelegate {
+        func navigator(_ navigator: Navigator, presentError error: NavigatorError) {}
+    }
+
+    override func setUp() {
+        super.setUp()
+        WebKitWarmth.warm()
+    }
+
+    override func tearDown() {
+        EPUBNavigatorViewController.reportsMoveAfterLoad = nil
+        super.tearDown()
+    }
+
+    private func wait(_ seconds: TimeInterval, until done: () -> Bool) {
+        let end = Date().addingTimeInterval(seconds)
+        while !done(), Date() < end {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+    }
+
+    private func webView(in view: UIView) -> WKWebView? {
+        (view as? WKWebView) ?? view.subviews.lazy.compactMap { self.webView(in: $0) }.first
+    }
+
+    private func evaluate(_ script: String, in web: WKWebView) -> Any? {
+        var answer: Any?
+        var answered = false
+        web.evaluateJavaScript(script) { value, _ in
+            answer = value
+            answered = true
+        }
+        wait(60) { answered }
+        return answer
+    }
+
+    func testOpensAtWords() throws {
+        try opens(at: Locator(href: AnyURL(string: "chapter.html")!, mediaType: .xhtml, text: .init(highlight: "Netherfield is let")))
+    }
+
+    func testOpensAtAnAnchor() throws {
+        try opens(at: Locator(href: AnyURL(string: "chapter.html")!, mediaType: .xhtml, locations: .init(fragments: ["there"])))
+    }
+
+    private func opens(at locator: Locator) throws {
+        let blocks = (0 ..< 20).map { $0 == 10 ? "<p id=\"there\">Netherfield is let at last.</p>" : "<p>Words</p>" }.joined()
+        let page = "<!DOCTYPE html><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Chapter</title>"
+            + "<style>p { block-size: 200px; margin: 0; }</style></head><body>\(blocks)</body></html>"
+        let publication = Publication(
+            manifest: Manifest(
+                metadata: Metadata(title: "Vertical", languages: ["ja"], readingProgression: .rtl),
+                readingOrder: [Link(href: "chapter.html", mediaType: .xhtml)]
+            ),
+            container: SingleResourceContainer(resource: DataResource(string: page), at: AnyURL(string: "chapter.html")!)
+        )
+        let navigator = try EPUBNavigatorViewController(publication: publication, initialLocation: locator)
+        let delegate = Delegate()
+        navigator.delegate = delegate
+
+        var held: HeldSize?
+        var widthAtTheMove: CGFloat?
+        navigator.spreadLoadChanged = { [weak navigator] _, event in
+            guard event == .loaded, held == nil, let navigator, let web = self.webView(in: navigator.view) else { return }
+            held = HeldSize(web.scrollView, web.scrollView.bounds.size)
+            // Within the second the load's move waits at most, and after it would go without waiting.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { held?.release() }
+        }
+        EPUBNavigatorViewController.reportsMoveAfterLoad = { moved, _, _ in
+            guard moved === navigator, let web = self.webView(in: navigator.view) else { return }
+            widthAtTheMove = web.scrollView.contentSize.width
+        }
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
+        window.rootViewController = navigator
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        wait(120) { widthAtTheMove != nil && !navigator.isNavigating }
+        XCTAssertNotNil(held, "the scroll view was never held, so this proves nothing")
+        XCTAssertTrue(navigator.settings.verticalText, "the book isn't in vertical text, so this proves nothing")
+        XCTAssertGreaterThan(try XCTUnwrap(widthAtTheMove), 2000, "the move went before the scroll view had the chapter's width")
+
+        // Long enough for a late size to have sent the page elsewhere.
+        wait(1.5) { false }
+        let web = try XCTUnwrap(webView(in: navigator.view))
+        let side = try XCTUnwrap(evaluate(
+            "window.innerWidth - document.getElementById('there').getBoundingClientRect().right", in: web
+        ) as? NSNumber).doubleValue
+        XCTAssertEqual(side, 0, accuracy: 30, "the words aren't at the side the page is read from")
+    }
+}
