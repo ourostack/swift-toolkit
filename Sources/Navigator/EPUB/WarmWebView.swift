@@ -135,7 +135,11 @@ public final class WarmWebView {
             return false
         }
         letsGoWhenTheAppNeedsIt()
-        webView.stopLoading()
+        // Let go before its first spread loaded, it may still be on the warm page: that load goes on.
+        let isComingUp = WarmPageHold.isComingUp(in: webView)
+        if !isComingUp {
+            webView.stopLoading()
+        }
         slot.server = nil
         webView.removeFromSuperview()
         webView.navigationDelegate = nil
@@ -156,7 +160,9 @@ public final class WarmWebView {
         isUp = false
         waiting = []
         webView.navigationDelegate = watcher
-        webView.load(URLRequest(url: Self.page))
+        if !isComingUp {
+            webView.load(URLRequest(url: Self.page))
+        }
         return true
     }
 
@@ -190,6 +196,51 @@ public final class WarmWebView {
                 MainActor.assumeIsolated { self?.release() }
             }
         }
+    }
+}
+
+/// Holds a spread's load in a web view taken before its warm page is up. A chapter asked for on top of that page's load,
+/// with the web view 0.3 to 0.4 s old, was answered and never committed (anyhoo#1733, run 52837762719).
+///
+/// It reads the web view's own `isLoading`, not a navigation delegate: the web view may pass from one spread to the next
+/// while the page comes up, and a page that failed or whose process ended has stopped loading too.
+@MainActor
+final class WarmPageHold {
+    /// The longest a load is held. Past it the spread asks for its chapter anyway, so an app that watches for a stalled
+    /// load has one to watch.
+    static let limit: TimeInterval = 8
+
+    static func isComingUp(in webView: WKWebView) -> Bool {
+        webView.isLoading && webView.url == WarmWebView.page
+    }
+
+    private var load: (@MainActor () -> Void)?
+    private var observation: NSKeyValueObservation?
+
+    /// Calls `load` once, after the page has stopped loading or `limit` seconds have gone, unless cancelled before.
+    init(in webView: WKWebView, limit: TimeInterval = WarmPageHold.limit, load: @escaping @MainActor () -> Void) {
+        self.load = load
+        observation = webView.observe(\.isLoading) { [weak self] webView, _ in
+            // On the next turn: WebKit is still in the page's own navigation here.
+            Task { @MainActor in
+                if !Self.isComingUp(in: webView) { self?.end() }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [weak self] in
+            self?.end()
+        }
+    }
+
+    private func end() {
+        let load = load
+        cancel()
+        load?()
+    }
+
+    func cancel() {
+        load = nil
+        observation?.invalidate()
+        observation = nil
     }
 }
 
