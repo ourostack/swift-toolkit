@@ -578,13 +578,14 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// two may never agree. A busy page isn't kept waiting for long: it couldn't make the next move either.
     private func waitForLastMove() async {
         lastMoveEnded = nil
+        let run = moveRun
         var isOver = false
         let settling = Task { @MainActor in
             await lastMoveSettles()
             isOver = true
         }
         let limit = Date().addingTimeInterval(1)
-        while !isOver, !isCleared, !Task.isCancelled, Date() < limit {
+        while !isOver, run == moveRun, !isCleared, !Task.isCancelled, Date() < limit {
             try? await Task.sleep(seconds: 0.005)
         }
         settling.cancel()
@@ -604,18 +605,27 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             let x = scrollView.contentOffset.x - start - CGFloat(seen[0].doubleValue)
             let y = scrollView.contentOffset.y - CGFloat(seen[1].doubleValue)
             // At an edge the scroll view goes on into its inset, which the script doesn't count.
-            let insets = [0, -scrollView.contentInset.top, scrollView.contentInset.bottom]
-            if abs(x) < 1, insets.contains(where: { abs(y - $0) < 1 }) { break }
+            let bottom = scrollView.contentSize.height - scrollView.bounds.height
+            let isInTopInset = scrollView.contentOffset.y < 0 && seen[1].doubleValue < 1
+            let isInBottomInset = scrollView.contentOffset.y > bottom && CGFloat(seen[1].doubleValue) > bottom - 1
+            if abs(x) < 1, abs(y) < 1 || isInTopInset || isInBottomInset { break }
             try? await Task.sleep(seconds: 0.01)
         }
         await drawFrames()
     }
 
-    /// Waits until the page has drawn a few frames, or not at all out of a window, where it draws none.
+    /// Waits until the page has drawn a few frames, at most `EndPut.frameBound`. Out of a window it draws none, and
+    /// this doesn't wait.
     private func drawFrames() async {
         guard !isCleared, !Task.isCancelled, webView.window != nil else { return }
         _ = try? await webView.callAsyncJavaScript(
-            "for (let i = 0; i < \(EndPut.frames); i++) { await new Promise((next) => requestAnimationFrame(next)); }",
+            """
+            const bound = new Promise((over) => setTimeout(over, \(EndPut.frameBound)));
+            const drawn = (async () => {
+              for (let i = 0; i < \(EndPut.frames); i++) { await new Promise((next) => requestAnimationFrame(next)); }
+            })();
+            await Promise.race([drawn, bound]);
+            """,
             contentWorld: .page
         )
     }
