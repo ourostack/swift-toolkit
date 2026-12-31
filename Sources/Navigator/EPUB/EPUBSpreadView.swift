@@ -151,8 +151,25 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         NotificationCenter.default.addObserver(self, selector: #selector(voiceOverStatusDidChange), name: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil)
 
         updateActivityIndicator()
-        loadSpread()
+        if WarmPageHold.isComingUp(in: webView) {
+            isStillToAsk = true
+            warmPageHold = WarmPageHold(in: webView) { [weak self] in
+                self?.warmPageHold = nil
+                self?.loadSpread()
+                self?.isStillToAsk = false
+            }
+        } else {
+            loadSpread()
+        }
     }
+
+    /// Set while this spread's load waits for its web view's warm page.
+    private(set) var warmPageHold: WarmPageHold?
+
+    /// Whether the spread waits, or was taken down while it waited, to ask for its chapter. Its load then reads as one
+    /// still to come (`ownLoadCommitted`, `documentRequest`), so an app waiting on it doesn't take the warm page's end
+    /// for its end.
+    private var isStillToAsk = false
 
     /// For tests (`EPUBNavigatorViewController.losesSpreadLoadMessages`): the script's load messages never arrive.
     /// Asked at the first one, once the spread's navigator is its delegate.
@@ -242,7 +259,7 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     /// Whether the spread's own load has committed (`OwnLoad`); nil when the
     /// spread loads with no navigation of its own.
     var ownLoadCommitted: Bool? {
-        ownLoad == nil ? nil : ownLoadState.committed
+        ownLoad == nil && !isStillToAsk ? nil : ownLoadState.committed
     }
 
     /// Whether the spread's own load failed: unless it loads again, it never will be loaded.
@@ -254,7 +271,9 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     /// waits on one: whether it reached the navigator's server, and whether
     /// its response finished.
     var documentRequest: DocumentRequests.Request? {
-        viewModel.server.documentRequest(in: webView)
+        isStillToAsk
+            ? DocumentRequests.Request(reached: false, finished: false)
+            : viewModel.server.documentRequest(in: webView)
     }
 
     /// How far the navigator's server got answering that request, and
@@ -290,7 +309,13 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         // spread that took this web view.
         guard !isCleared else { return }
         isCleared = true
-        webView.stopLoading()
+        if let warmPageHold {
+            // The warm page goes on loading, for the next spread to wait for in its turn.
+            warmPageHold.cancel()
+            self.warmPageHold = nil
+        } else {
+            webView.stopLoading()
+        }
 
         spreadLoadTask?.cancel()
         spreadLoadTask = nil
@@ -909,28 +934,38 @@ extension EPUBSpreadView: WKScriptMessageHandler {
 extension EPUBSpreadView: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         log(.error, error)
+        didFail(navigation)
+    }
+
+    private func didFail(_ navigation: WKNavigation?) {
+        // The warm page's, with no load of this spread's yet to have failed.
+        guard warmPageHold == nil else { return }
         ownLoadState.didFail(navigation)
         documentDidStop()
         if navigation === ownLoad { loadDid(.failed) }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        guard warmPageHold == nil else { return }
         newDocumentWasAsked()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         log(.error, error)
-        ownLoadState.didFail(navigation)
+        // The warm page's, with no document of this spread's yet asked for.
+        guard warmPageHold == nil else { return }
         awaitsNewDocument = false
-        documentDidStop()
-        if navigation === ownLoad { loadDid(.failed) }
+        didFail(navigation)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // Before the spread's own commit, the page that finished is the one its web view came with.
+        guard !awaitsOwnCommit else { return }
         activityIndicatorTimeout.navigationDidFinish()
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard warmPageHold == nil else { return }
         ownLoadState.didCommit(navigation)
         awaitsNewDocument = false
         if navigation === ownLoad {
