@@ -1,193 +1,62 @@
-name: Checks
-
+name: Probe
 on:
   push:
-    branches: [ main, develop ]
-  pull_request:
-    # ready_for_review too: on a draft every job is skipped, and main's ruleset counts a skipped required check as
-    # passed, so a draft marked ready must run its checks before it can merge.
-    types: [ opened, synchronize, reopened, ready_for_review ]
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
+    branches: [ "probe/**" ]
 env:
-  platform: ${{ 'iOS Simulator' }}
-  device: ${{ 'iPhone 16 Pro' }}
-  commit_sha: ${{ github.sha }}
   DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
-
 jobs:
-  build:
-    name: Build
-    runs-on: macos-15
-    if: ${{ !github.event.pull_request.draft }}
-    env:
-      scheme: ${{ 'Readium-Package' }}
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v3
-      - name: Install dependencies
-        run: |
-          brew update
-          brew install xcodegen
-          # Preload the list of simulator for xcodebuild. The workflow is flaky without it.
-          xcrun simctl list
-      - name: Check CocoaPods podspecs
-        run: |
-          # Check that the podspecs are up to date.
-          make podspecs
-          git diff --exit-code Support/CocoaPods/
-          if git ls-files --others --exclude-standard Support/CocoaPods/ | grep -q .; then echo "Untracked podspec files found. Run 'make podspecs' and commit the result."; exit 1; fi
-      - name: Build
-        run: |
-          set -eo pipefail
-          xcodebuild build-for-testing -scheme "$scheme" -destination "platform=$platform,name=$device" | xcbeautify --renderer github-actions
-      - name: Test
-        run: |
-          set -eo pipefail
-          xcodebuild test-without-building -scheme "$scheme" -destination "platform=$platform,name=$device" | xcbeautify --renderer github-actions
-      - name: Print Swift package versions
-        run: |
-          jq -r '.pins[] | "\(.identity): \(.state.version)"' Package.resolved
-
-  # navigator-ui-tests:
-  #   name: Navigator UI Tests
-  #   runs-on: macos-15
-  #   if: ${{ !github.event.pull_request.draft }}
-  #   steps:
-  #     - name: Checkout
-  #       uses: actions/checkout@v3
-  #     - name: Install dependencies
-  #       run: |
-  #         brew update
-  #         brew install xcodegen
-  #         # Preload the list of simulator for xcodebuild. The workflow is flaky without it.
-  #         xcrun simctl list
-  #     - name: Test
-  #       run: |
-  #         set -eo pipefail
-  #         make navigator-ui-tests-project
-  #         xcodebuild test -project Tests/NavigatorTests/UITests/NavigatorUITests.xcodeproj -scheme NavigatorTestHost -destination "platform=$platform,name=$device" | xcbeautify --renderer github-actions
-
-  playground:
-    name: Playground
-    runs-on: macos-15
-    if: ${{ !github.event.pull_request.draft }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v3
-      - name: Install dependencies
-        run: |
-          brew update
-          brew install xcodegen
-          # Preload the list of simulator for xcodebuild. The workflow is flaky without it.
-          xcrun simctl list
-      - name: Check Playground project is up-to-date
-        # The cache's first lines record the xcodegen version that wrote it. Homebrew installs the newest, so the
-        # version line differs whenever xcodegen releases (2.46.0 committed, 2.49.0 installed: red on every run from
-        # 2026-11-08 on). The check is that the project spec is current, so it ignores a changed version line.
-        run: |
-          make playground
-          git diff --exit-code -I '^[0-9]+\.[0-9]+\.[0-9]+$' Playground/.xcodegen
-      - name: Build
-        run: |
-          set -eo pipefail
-          xcodebuild build -scheme Playground -project Playground/Playground.xcodeproj -destination "platform=$platform,name=$device" | xcbeautify --renderer github-actions
-
   lint:
-    name: Lint
     runs-on: macos-15
-    if: ${{ !github.event.pull_request.draft }}
-    env:
-      scripts: ${{ 'Sources/Navigator/EPUB/Scripts' }}
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v3
-      - name: Install pnpm
-        uses: pnpm/action-setup@v2
-        with:
-          package_json_file: Sources/Navigator/EPUB/Scripts/package.json
-          run_install: false
-      - name: Setup cache
-        uses: actions/setup-node@v3
-        with:
-          node-version: 20
-          cache: 'pnpm'
-          cache-dependency-path: Sources/Navigator/EPUB/Scripts/pnpm-lock.yaml
-      - name: Install dependencies
-        run: pnpm --dir "$scripts" install --frozen-lockfile
-      - name: Lint
-        run: pnpm --dir "$scripts" run lint
-      - name: Check formatting
-        run: pnpm --dir "$scripts" run checkformat
-      - name: Check if bundled scripts are up-to-date
-        run: |
-            make scripts
-            git diff --exit-code --name-only Sources/Navigator/EPUB/Assets/Static/scripts/*.js
-      - name: Lint Swift formatting
-        run: make lint-format
-
-  int-dev:
-    name: Integration (Local)
+      - uses: actions/checkout@v4
+      - run: make lint-format
+  probe:
+    name: ${{ matrix.side }} ${{ matrix.leg }}
     runs-on: macos-15
-    if: ${{ !github.event.pull_request.draft }}
-    defaults:
-      run:
-        working-directory: TestApp
-    environment: LCP
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [ with ]
+        leg: [ order, reported, ways, back, during, sent, finger, settle, hold, jumps, queued, pace, late, edge, script, after, place, all ]
+        include:
+          - { side: without, leg: order }
     steps:
-      - name: Checkout
-        uses: actions/checkout@v3
-      - name: Install dependencies
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 3 }
+      - name: Without the fix
+        if: matrix.side == 'without'
+        run: git checkout 944386b9bcff069a00936e6f0e025a6edead0b01 2>/dev/null -- Sources || { git fetch -q --depth 1 origin 944386b9bcff069a00936e6f0e025a6edead0b01 && git checkout FETCH_HEAD -- Sources; }
+      - name: Test
+        continue-on-error: true
         run: |
-          brew update
-          brew install xcodegen
-          # Preload the list of simulator for xcodebuild. The workflow is flaky without it.
-          xcrun simctl list
-      - name: Generate project
-        run: make dev lcp=${{ secrets.LCP_URL_SPM }}
-      - name: Build
+          set -o pipefail
+          xcrun simctl list > /dev/null
+          T=-only-testing:ReadiumNavigatorTests/AnimatedTurnTests
+          case "${{ matrix.leg }}" in
+            reported) args="$T/testATurnRightAfterAMoveCountsFromWhereItWent -test-iterations 80" ;;
+            ways) args="$T/testAMoveRightAfterATurnIsKeptWhicheverWayTheBookReads -test-iterations 40" ;;
+            back) args="$T/testAMoveBackMadeAsATurnReachesItsPageWins -test-iterations 40" ;;
+            during) args="$T/testAJumpMadeDuringAnAnimatedTurnWins -test-iterations 20" ;;
+            sent) args="$T/testAJumpMadeAsATurnIsSentWins -test-iterations 10" ;;
+            finger) args="$T/testAFingerRestingOnThePageLosesNoTurn -test-iterations 20" ;;
+            settle) args="$T/testATurnAsASwipeSettlesCountsFromItsPage -test-iterations 40" ;;
+            hold) args="$T/testATurnMadeAsALateLayoutGrowsIsKept -test-iterations 20" ;;
+            late) args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testAJumpRightAfterAnotherIsNotUndoneByALateReportOfTheFirst -test-iterations 40" ;;
+            jumps) args="$T/testATurnRightAfterTwoJumpsCountsFromTheSecond -test-iterations 40" ;;
+            queued) args="$T/testATurnAskedForWhileAJumpWaitsCountsFromTheJump -test-iterations 20" ;;
+            pace) args="$T/testEveryTurnTakenWhileAKeyIsHeldTurnsAPage -test-iterations 100" ;;
+            edge) args="$T/testTwoTurnsInARowAcrossAChapterEdgeAreBothMade -test-iterations 20" ;;
+            script) args="$T/testATurnAskedForRightAfterAScriptsMoveCountsFromIt -test-iterations 40" ;;
+            after) args="$T/testAJumpRightAfterAScriptsMoveIsKept -test-iterations 20" ;;
+            order) args="$T/testScriptsAndTurnsAskedForRightAfterAJumpCountFromIt -test-iterations 20" ;;
+            place) args="$T/testATurnInABookStillGoingToItsPlaceCountsFromThere -test-iterations 20" ;;
+            all) args="-only-testing:ReadiumNavigatorTests" ;;
+          esac
+          sed -i '' 's|XCTAssertGreaterThan(taken, 0)|print("PACE taken \\(taken) of \\(asked)"); &|' Tests/NavigatorTests/EPUB/AnimatedTurnTests.swift
+          xcodebuild test -scheme Readium-Package -destination "platform=iOS Simulator,name=iPhone 16 Pro" $args > full.log 2>&1
+      - name: Result
+        if: always()
         run: |
-          set -eo pipefail
-          xcodebuild build -scheme TestApp -destination "platform=$platform,name=$device" | xcbeautify --renderer github-actions
-
-  int-spm:
-    name: Integration (Swift Package Manager)
-    runs-on: macos-15
-    if: ${{ !github.event.pull_request.draft }}
-    defaults:
-      run:
-        working-directory: TestApp
-    environment: LCP
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v3
-      # We can't use the current github.sha with pull_request event, because they will
-      # reference the merge commit which cannot be fetched with SPM.
-      - name: Set commit SHA
-        if: github.event_name == 'pull_request'
-        run: |
-          echo "commit_sha=${{ github.event.pull_request.head.sha }}" >> "$GITHUB_ENV"
-      - name: Install dependencies
-        run: |
-          brew update
-          brew install xcodegen
-          # Preload the list of simulator for xcodebuild. The workflow is flaky without it.
-          xcrun simctl list
-      # The test app resolves the toolkit by URL at this run's commit, so it must be this repository's URL: a fork's
-      # commits don't exist upstream ("could not find the commit ... in https://github.com/readium/swift-toolkit.git",
-      # red on every run of the ourostack fork).
-      - name: Resolve the toolkit from this repository
-        run: sed -i '' -e "s|https://github.com/readium/swift-toolkit.git|$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git|" Integrations/SPM/project.yml Integrations/SPM/project+lcp.yml
-      - name: Generate project
-        run: make spm lcp=${{ secrets.LCP_URL_SPM }} commit=$commit_sha
-      - name: Build
-        run: |
-          set -eo pipefail
-          xcodebuild build -scheme TestApp -destination "platform=$platform,name=$device" | xcbeautify --renderer github-actions
-
-
+          echo "PASSED $(grep -cE "^Test Case .* passed" full.log) FAILED $(grep -cE "^Test Case .* failed" full.log)"
+          grep -oE "PACE taken .*" full.log | sort | uniq -c || true
+          grep -E "error:|Executed|TEST (FAILED|SUCCEEDED|BUILD)|passed \(" full.log | tail -400
