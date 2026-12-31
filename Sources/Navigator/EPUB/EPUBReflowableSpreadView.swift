@@ -634,8 +634,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// nil if the page didn't say.
     private func move(to location: PageLocation, animated: Bool, named name: String) async -> Bool? {
         if endHolding != nil { endHold(stop: "a move") }
-        print("RACE \(name) at \(scrollView.contentOffset)")
-        defer { print("RACE \(name) over at \(scrollView.contentOffset)") }
+        print("RACE T\(Int(Date().timeIntervalSince1970*1000)%1000000) \(name) at \(scrollView.contentOffset)")
+        defer { print("RACE T\(Int(Date().timeIntervalSince1970*1000)%1000000) \(name) over at \(scrollView.contentOffset)") }
         placeChanges += 1
         nativeScroll.moveStarted(name)
         defer { nativeScroll.moveEnded(name, at: Date()) }
@@ -795,10 +795,13 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         // Note: The JS layer does not take into account the scroll view's content inset. So it can't be used to reliably scroll to the top or the bottom of the page in scroll mode.
         if isMadeByScrollView(progression) {
             let run = moveRun
+            print("RACE T\(Int(Date().timeIntervalSince1970*1000)%1000000) before script wait, scrolled \(scriptScrolled)")
             let arrival = await waitForScriptScroll()
+            print("RACE T\(Int(Date().timeIntervalSince1970*1000)%1000000) after script wait, open \(arrival != nil)")
             // Cleared meanwhile, the scroll view may be another spread's by now. Loading again, it is the new load's.
             guard !isCleared, run == moveRun else { return false }
             putScrollView(atTheEnd: progression == 1)
+            print("RACE T\(Int(Date().timeIntervalSince1970*1000)%1000000) put")
             if let arrival {
                 // The page hasn't answered. The script's scroll can still come once it does, over this one.
                 let changes = placeChanges

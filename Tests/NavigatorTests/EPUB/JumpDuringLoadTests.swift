@@ -400,6 +400,8 @@ final class JumpDuringLoadTests: XCTestCase {
     /// A jump to the start in scroll mode waits for the page's script to have scrolled, but not for a page too busy to
     /// say. The script's scroll doesn't undo it later either.
     func testAJumpToAnEdgeInScrollModeDoesNotWaitForABusyPage() throws {
+        let watch = StallWatch()
+        defer { watch.isOver = true }
         for edge in [PageLocation.start, .end] {
             let navigator = try open(at: place(0.2), scroll: true)
             var shown = false, went: TimeInterval?
@@ -939,5 +941,24 @@ final class JumpDuringLoadTests: XCTestCase {
         wait(120) { went && shown }
         XCTAssertTrue(went, "the jump never returned")
         XCTAssertTrue(shown, "the chapter never showed")
+    }
+}
+
+final class StallWatch: @unchecked Sendable {
+    var isOver = false
+    init() {
+        Thread.detachNewThread {
+            while !self.isOver {
+                let sent = Date()
+                let back = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async { back.signal() }
+                if back.wait(timeout: .now() + 0.4) == .timedOut {
+                    FileManager.default.createFile(atPath: "/tmp/stall", contents: nil)
+                    back.wait()
+                    print("RACE T\(Int(Date().timeIntervalSince1970 * 1000) % 1000000) MAIN STALLED \(Int(Date().timeIntervalSince(sent) * 1000)) ms")
+                }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+        }
     }
 }

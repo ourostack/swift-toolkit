@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [ head-all, head-all2, head-edge, old-edge, before-edge, head-end, head-late, head-turn ]
+        leg: [ head-all, head-all2, head-hold, head-hold2, before-hold, head-edge, head-end, head-late, head-turn, main-turn ]
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -39,6 +39,9 @@ jobs:
             *-again) args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests -test-iterations 4" ;;
             *-turn) args="-only-testing:ReadiumNavigatorTests/AnimatedTurnTests/testATurnLeavesAChapterWhoseLoadFailed -test-iterations 15" ;;
             *-edge) args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testProbeEdge -only-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testAJumpToAnEdgeInScrollModeDoesNotWaitForABusyPage -test-iterations 3" ;;
+            *-hold|*-hold2)
+              args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testAJumpToAnEdgeInScrollModeDoesNotWaitForABusyPage -test-iterations 20"
+              ( n=0; while true; do if [ -e /tmp/stall ]; then n=$((n+1)); [ $n -le 25 ] && sample xctest 1 -file "sample-$n.txt" > /dev/null 2>&1; rm -f /tmp/stall; fi; sleep 0.05; done ) & ;;
             *-pairs) args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testProbePairs -test-iterations 3" ;;
             *-late) args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testAJumpRightAfterAnotherIsNotUndoneByALateReportOfTheFirst -test-iterations 10" ;;
             *-end) for i in 1 2 3; do yes > /dev/null & done; args="-only-testing:ReadiumNavigatorTests/JumpDuringLoadTests/testAJumpToTheStartAsTheLoadMovesToTheEndIsWhereItEnds -test-iterations 40" ;;
