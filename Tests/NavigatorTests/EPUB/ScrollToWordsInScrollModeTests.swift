@@ -124,14 +124,14 @@ import WebKit
 
         // From past the words, back to them.
         _ = try await web.evaluateJavaScript("window.scrollBy(\(text.start[0] / 2), \(text.start[1] / 2)); true")
-        await settle(web)
+        try await until { try await self.follows(web) && !self.isAt(self.place(web), text.start) }
         _ = await go(jump, in: web)
         try await until { try await self.isAt(self.place(web), text.start) }
         let back = try await place(web)
         #expect(isAt(back, text.start), "went back to \(back), not where the words start")
     }
 
-    /// Waits for the scroll view to be where the page is after the page scrolled itself.
+    /// Time for a move that shouldn't come to come.
     private func settle(_ web: WKWebView) async {
         try? await Task.sleep(nanoseconds: 300_000_000)
     }
@@ -224,9 +224,11 @@ import WebKit
         try await showsItsStart(text, covered: covered, zoom: 1)
     }
 
-    @Test(arguments: Vertical.allCases, [0, 44] as [CGFloat])
-    func aZoomedPageShowsTheStartOfItsLine(text: Vertical, covered: CGFloat) async throws {
-        try await showsItsStart(text, covered: covered, zoom: 2)
+    /// Zoomed out too: WebKit allows it on a page taller than the screen.
+    @Test(arguments: Vertical.allCases, [0.5, 2] as [CGFloat])
+    func aZoomedPageShowsTheStartOfItsLine(text: Vertical, zoom: CGFloat) async throws {
+        try await showsItsStart(text, covered: 0, zoom: zoom)
+        try await showsItsStart(text, covered: 44, zoom: zoom)
     }
 
     private func showsItsStart(_ text: Vertical, covered: CGFloat, zoom: CGFloat) async throws {
@@ -250,18 +252,23 @@ import WebKit
             (text.isUpwards ? y - length : y) >= covered - 1.5 && (text.isUpwards ? y : y + length) <= height - covered + 1.5
         }
         // Along the line from its start: before it, at it, just past it, and well past it.
-        for panned in [-covered, 0, 5, 400] {
+        for panned in zoom == 1 ? [-covered, 0, 5, 400] : [-covered, 400] {
             for (id, jump) in Self.jumps {
                 let target = try #require(starts[id])
                 scroll.contentOffset = CGPoint(x: scroll.contentOffset.x, y: first + panned * along)
-                await settle(web)
+                try await Task.sleep(nanoseconds: 50_000_000)
                 let before = onScreen(target, text, scroll).y
                 let found = await go(jump, in: web)
                 #expect(found)
-                await settle(web)
+                if zoom == 1 { try await until { try await self.follows(web) } }
+                try await Task.sleep(nanoseconds: 50_000_000)
 
                 let start = onScreen(target, text, scroll)
-                #expect(abs(start.x) <= 2 * zoom, "\(jump) from \(panned): \(start.x) pt from the side the page is read from")
+                // The page's end can come before the line reaches the side.
+                let edge = target.x * zoom
+                let into = text.isFromTheRight ? scroll.contentSize.width - edge : edge
+                let short = max(0, into - (scroll.contentSize.width - scroll.bounds.width))
+                #expect(abs(start.x - short) <= 2 * max(1, zoom), "\(jump) from \(panned): \(start.x) pt from the side the page is read from, not \(short)")
                 #expect(isClear(start.y, 6 * zoom), "\(jump) from \(panned): starts at \(start.y), off the screen or covered")
                 if isClear(before, 30 * zoom) {
                     #expect(abs(start.y - before) <= 1.5, "\(jump) from \(panned): moved from \(before) to \(start.y), though it was clear")
@@ -272,18 +279,20 @@ import WebKit
                 }
             }
         }
+        #expect(abs(scroll.zoomScale - zoom) < 0.01, "the page's zoom became \(scroll.zoomScale)")
     }
 
-    /// Whether the page has heard where its scroll view is across.
+    /// Whether the page and its scroll view agree where it is.
     private func follows(_ web: WKWebView) async throws -> Bool {
-        let x = try #require(try await web.evaluateJavaScript("""
+        let at = try #require(try await web.evaluateJavaScript("""
         (() => {
           const e = document.scrollingElement;
           const right = window.getComputedStyle(document.documentElement).writingMode == "vertical-rl";
-          return window.scrollX + (right ? e.scrollWidth - e.clientWidth : 0);
+          return [window.scrollX + (right ? e.scrollWidth - e.clientWidth : 0), document.documentElement.getBoundingClientRect().top];
         })()
-        """) as? NSNumber)
-        return abs(CGFloat(x.doubleValue) - web.scrollView.contentOffset.x) < 1.5
+        """) as? [NSNumber])
+        let offset = web.scrollView.contentOffset
+        return abs(CGFloat(at[0].doubleValue) - offset.x) < 1.5 && abs(CGFloat(at[1].doubleValue) + offset.y) < 1.5
     }
 
     private func until(_ done: () async throws -> Bool) async throws {
@@ -324,11 +333,15 @@ import WebKit
         let there = try #require(try await starts(text, in: web)["there"])
 
         let limit = NativeSizeSettle.limit
-        let held = HeldSize(web.scrollView, web.scrollView.bounds.size)
+        let scroll = web.scrollView, from = scroll.contentOffset
+        let held = HeldSize(scroll, scroll.bounds.size)
+        // Where the page is as its size comes: nil until the jump has waited for it.
+        var asTheSizeCame: CGPoint?
         NativeSizeSettle.limit = Self.sizeLimit
         NativeSizeSettle.began = { _ in
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 200_000_000)
+                asTheSizeCame = scroll.contentOffset
                 held.release()
             }
         }
@@ -338,8 +351,12 @@ import WebKit
         }
         let found = await go(Self.toAnchor, in: web)
         #expect(found)
+        #expect(asTheSizeCame == from, "the jump didn't wait: at \(String(describing: asTheSizeCame)) as the size came, from \(from)")
+        try await until { try await self.follows(web) }
         await settle(web)
-        let start = onScreen(there, text, web.scrollView)
+        let agrees = try await follows(web)
+        #expect(agrees, "the page isn't where its scroll view is")
+        let start = onScreen(there, text, scroll)
         #expect(abs(start.x) <= 2, "\(start.x) pt from the side the page is read from")
     }
 
@@ -359,6 +376,7 @@ import WebKit
         let there = try #require(try await starts(text, in: web)["there"])
         let found = await LineStartMove.run(Self.toAnchor, in: web, animated: true) { try? await web.evaluateJavaScript($0) }
         #expect(found)
+        #expect(abs(onScreen(there, text, web.scrollView).x) > 2, "the jump didn't animate")
         try await until { abs(self.onScreen(there, text, web.scrollView).x) <= 2 }
         let start = onScreen(there, text, web.scrollView)
         #expect(abs(start.x) <= 2, "\(start.x) pt from the side the page is read from")
