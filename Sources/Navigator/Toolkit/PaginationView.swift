@@ -21,8 +21,11 @@ enum PageLocation: Equatable {
         switch self {
         case .start:
             return true
-        case let .locator(locator) where locator.locations.progression ?? 0 == 0:
-            return true
+        case let .locator(locator):
+            // A heading or words are named without a progression, and can be anywhere.
+            return locator.locations.progression ?? 0 == 0
+                && locator.locations.fragments.allSatisfy(\.isEmpty)
+                && locator.text.highlight == nil
         default:
             return false
         }

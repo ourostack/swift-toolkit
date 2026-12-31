@@ -29,6 +29,12 @@ final class EPUBFixedSpreadView: EPUBSpreadView {
         super.init(viewModel: viewModel, spread: spread, scripts: scripts)
     }
 
+    override func clear() {
+        super.clear()
+        // The spread will never finish loading now.
+        completeGoTo()
+    }
+
     override func setupWebView() {
         super.setupWebView()
 
@@ -112,10 +118,7 @@ final class EPUBFixedSpreadView: EPUBSpreadView {
     }
 
     override func spreadDidLoad() async {
-        for continuation in goToContinuations {
-            continuation.resume()
-        }
-        goToContinuations.removeAll()
+        completeGoTo()
     }
 
     override func evaluateScript(_ script: String, inHREF href: AnyURL? = nil) async -> Result<Any, any Error> {
@@ -155,11 +158,18 @@ final class EPUBFixedSpreadView: EPUBSpreadView {
 
     private var goToContinuations: [CheckedContinuation<Void, Never>] = []
 
+    private func completeGoTo() {
+        for continuation in goToContinuations {
+            continuation.resume()
+        }
+        goToContinuations.removeAll()
+    }
+
     override func go(to location: PageLocation, animated: Bool) async {
         // Fixed layout resources are always fully visible so we don't use the
         // location.
 
-        if isSpreadLoaded {
+        if isSpreadLoaded || isCleared {
             return
         } else {
             await withCheckedContinuation { continuation in

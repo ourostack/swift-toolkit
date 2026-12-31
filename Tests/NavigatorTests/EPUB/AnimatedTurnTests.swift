@@ -449,6 +449,45 @@ final class AnimatedTurnTests: XCTestCase {
         }
     }
 
+    /// A jump waits for the one before it to land. A turn asked for meanwhile counts from where the jump goes.
+    func testATurnAskedForWhileAJumpWaitsCountsFromTheJump() throws {
+        for (language, reads) in [("en", ReadiumShared.ReadingProgression.ltr), ("he", .rtl)] {
+            delegate.opened = false
+            let (navigator, spread) = try open(language: language, reads: reads)
+            let scrollView = spread.scrollView
+            func place(_ progression: Double) -> PageLocation {
+                .locator(Locator(href: AnyURL(string: "chapter0.html")!, mediaType: .xhtml, locations: .init(progression: progression)))
+            }
+            var ended = 0
+            Task { @MainActor in
+                await spread.go(to: place(0.6), animated: false)
+                ended = 1
+            }
+            wait(30) { ended == 1 }
+            wait(1) { false }
+            let second = scrollView.contentOffset.x
+            for animated in [false, true] {
+                ended = 0
+                Task { @MainActor in
+                    await spread.go(to: place(0.3), animated: false)
+                    Task { @MainActor in
+                        await spread.go(to: place(0.6), animated: false)
+                        ended += 1
+                    }
+                    Task { @MainActor in
+                        _ = await spread.go(to: language == "he" ? .left : .right, options: .init(animated: animated))
+                        ended += 1
+                    }
+                }
+                wait(30) { ended == 2 }
+                wait(1) { false }
+                XCTAssertEqual(scrollView.contentOffset.x, second + (language == "he" ? -1 : 1) * scrollView.bounds.width, accuracy: 1, "\(language), animated: \(animated)")
+            }
+            withExtendedLifetime(navigator) {}
+            window?.isHidden = true
+        }
+    }
+
     /// A key held down asks for turns faster than they end: each one taken turns one page.
     func testEveryTurnTakenWhileAKeyIsHeldTurnsAPage() throws {
         let (navigator, spread) = try open()
