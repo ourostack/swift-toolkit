@@ -112,11 +112,15 @@ final class OpenAtWordsInVerticalTextTests: XCTestCase {
         let place = try XCTUnwrap(evaluate("""
         (() => {
           const e = document.scrollingElement, b = document.getElementById("there").getBoundingClientRect();
-          return [e.clientWidth - b.right, b.top, window.scrollX + e.scrollWidth - e.clientWidth];
+          return [e.clientWidth - b.right, b.top - document.documentElement.getBoundingClientRect().top, window.scrollX + e.scrollWidth - e.clientWidth];
         })()
         """, in: web) as? [NSNumber]).map(\.doubleValue)
         XCTAssertEqual(place[0], 0, accuracy: 30, "the words aren't at the side the page is read from")
-        XCTAssertTrue((0 ..< 500).contains(place[1]), "the words start at \(place[1]), off the screen")
+        let scroll = web.scrollView, top = place[1] - scroll.contentOffset.y
+        XCTAssertTrue(
+            top >= scroll.contentInset.top - 2 && top < scroll.bounds.height - scroll.contentInset.bottom - 6,
+            "the words start at \(top), off the screen or covered"
+        )
         XCTAssertEqual(web.scrollView.contentOffset.x, place[2], accuracy: 2, "the scroll view isn't where the page is")
     }
 }

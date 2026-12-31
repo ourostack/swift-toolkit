@@ -8,14 +8,16 @@ import Foundation
 import UIKit
 import WebKit
 
-/// Where a jump's first line starts in vertical text, in the scroll view's own coordinates, and the move that shows it.
+/// Where a jump's first line starts in vertical text, in the page's own points from its top left corner, and the move of
+/// the scroll view that shows it.
 ///
 /// The page's script finds the line, and the scroll view is moved from here: the script can't put the page above its
 /// top or below its end, where the scroll view's insets let it rest, so a line at the top of the page would stay under
 /// whatever covers the top of the screen (ourostack/anyhoo#1709).
 @MainActor struct LineStartMove {
-    /// The scroll view's place with the line at the side the page is read from.
-    let x: CGFloat
+    /// The side of the line that starts it, which goes to the side the page is read from.
+    let edge: CGFloat
+    let isFromTheRight: Bool
     /// The first few points of the line, top and bottom.
     let top, bottom: CGFloat
     /// The line runs up from its start.
@@ -43,7 +45,8 @@ import WebKit
     init?(_ answer: Any?) {
         guard
             let answer = answer as? [String: Any],
-            let x = answer["x"] as? NSNumber,
+            let edge = answer["edge"] as? NSNumber,
+            let fromTheRight = answer["fromTheRight"] as? Bool,
             let top = answer["top"] as? NSNumber,
             let bottom = answer["bottom"] as? NSNumber,
             let upwards = answer["upwards"] as? Bool,
@@ -53,7 +56,8 @@ import WebKit
         else {
             return nil
         }
-        self.x = CGFloat(x.doubleValue)
+        self.edge = CGFloat(edge.doubleValue)
+        isFromTheRight = fromTheRight
         self.top = CGFloat(top.doubleValue)
         self.bottom = CGFloat(bottom.doubleValue)
         isUpwards = upwards
@@ -62,25 +66,30 @@ import WebKit
     }
 
     private func isPageSize(of scrollView: UIScrollView) -> Bool {
-        abs(scrollView.contentSize.width - pageSize.width) < 1.5
+        abs(scrollView.contentSize.width - pageSize.width * scrollView.zoomScale) < 1.5
     }
 
-    /// The page moves up or down only when the line's start is off the screen or covered.
-    func offset(from offset: CGPoint, in size: CGSize, insets: UIEdgeInsets) -> CGPoint {
+    /// The page moves up or down only when the line's start is off the screen or covered. A zoomed page's offsets are in
+    /// zoomed points.
+    func offset(from offset: CGPoint, in size: CGSize, insets: UIEdgeInsets, zoom: CGFloat) -> CGPoint {
+        let edge = edge * zoom, top = top * zoom, bottom = bottom * zoom
         var y = offset.y
         if top < y + insets.top - 1 || bottom > y + size.height - insets.bottom + 1 {
             y = isUpwards ? bottom - size.height + insets.bottom : top - insets.top
         }
         let end = CGPoint(
-            x: max(0, pageSize.width - size.width),
-            y: max(-insets.top, pageSize.height - size.height + insets.bottom)
+            x: max(0, pageSize.width * zoom - size.width),
+            y: max(-insets.top, pageSize.height * zoom - size.height + insets.bottom)
         )
-        return CGPoint(x: min(max(x, 0), end.x), y: min(max(y, -insets.top), end.y))
+        return CGPoint(x: min(max(isFromTheRight ? edge - size.width : edge, 0), end.x), y: min(max(y, -insets.top), end.y))
     }
 
     private func show(in webView: WKWebView, animated: Bool) async {
         let scrollView = webView.scrollView
-        let target = offset(from: scrollView.contentOffset, in: scrollView.bounds.size, insets: scrollView.contentInset)
+        let zoom = scrollView.zoomScale
+        let target = offset(
+            from: scrollView.contentOffset, in: scrollView.bounds.size, insets: scrollView.contentInset, zoom: zoom
+        )
         scrollView.setContentOffset(target, animated: animated)
         guard !animated else { return }
 
@@ -88,7 +97,7 @@ import WebKit
         let limit = Date().addingTimeInterval(0.5)
         while !Task.isCancelled, Date() < limit, abs(scrollView.contentOffset.x - target.x) < 1 {
             guard let x = await (try? webView.evaluateJavaScript("window.scrollX")) as? NSNumber else { return }
-            if abs(CGFloat(x.doubleValue) + originX - target.x) < 1.5 { return }
+            if abs(CGFloat(x.doubleValue) + originX - target.x / zoom) < 1.5 { return }
             try? await Task.sleep(nanoseconds: 16_000_000)
         }
     }

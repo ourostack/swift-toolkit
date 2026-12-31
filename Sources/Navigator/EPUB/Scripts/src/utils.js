@@ -275,8 +275,8 @@ function scrollToTarget(target, animated) {
 
 // Where the target's first line starts, for the app to scroll to: it knows how
 // much of the screen is covered, and can scroll past the ends of the page
-// (`LineStartMove.swift`). Distances are from the page's top left corner. `x` is
-// the scroll offset that puts the line at the side the page is read from.
+// (`LineStartMove.swift`). Distances are from the page's top left corner, in the
+// page's own points. `edge` is the line's side that starts it.
 //
 // Returns true for a target that isn't displayed: it is nowhere on the page, so
 // there is nothing to scroll to.
@@ -293,8 +293,20 @@ function lineStart(target, rect) {
   // Offsets are negative on a page that starts at its right side or its end.
   const originX = fromTheRight ? page.scrollWidth - page.clientWidth : 0;
   const originY = upwards ? page.scrollHeight - page.clientHeight : 0;
-  const x = window.scrollX + originX;
-  const y = window.scrollY + originY;
+  // How far the page has scrolled, by where its root is drawn: while the page
+  // rests past one of its ends, `scrollX` and `scrollY` can say otherwise.
+  const root = document.documentElement.getBoundingClientRect();
+  const margin = (side) => parseFloat(style.getPropertyValue(side)) || 0;
+  const x =
+    originX +
+    (fromTheRight
+      ? page.clientWidth - margin("margin-right") - root.right
+      : margin("margin-left") - root.left);
+  const y =
+    originY +
+    (upwards
+      ? page.clientHeight - margin("margin-bottom") - root.bottom
+      : margin("margin-top") - root.top);
 
   // A range can start with an empty box at the end of the line before.
   const line =
@@ -302,7 +314,8 @@ function lineStart(target, rect) {
   const start = Math.min(line.height, 24);
   const top = upwards ? line.bottom - start : line.top;
   return {
-    x: x + (fromTheRight ? rect.right - page.clientWidth : rect.left),
+    edge: x + (fromTheRight ? rect.right : rect.left),
+    fromTheRight: fromTheRight,
     top: y + top,
     bottom: y + top + start,
     upwards: upwards,
