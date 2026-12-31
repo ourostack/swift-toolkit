@@ -218,7 +218,7 @@ final class WarmPageHold {
     private var observation: NSKeyValueObservation?
 
     /// Calls `load` once, after the page has stopped loading or `limit` seconds have gone, unless cancelled before.
-    init(in webView: WKWebView, limit: TimeInterval = WarmPageHold.limit, load: @escaping @MainActor () -> Void) {
+    init(in webView: WKWebView, limit: TimeInterval? = nil, load: @escaping @MainActor () -> Void) {
         self.load = load
         observation = webView.observe(\.isLoading) { [weak self] webView, _ in
             // On the next turn: WebKit is still in the page's own navigation here.
@@ -226,7 +226,7 @@ final class WarmPageHold {
                 if !Self.isComingUp(in: webView) { self?.end() }
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + (limit ?? Self.limit)) { [weak self] in
             self?.end()
         }
     }
