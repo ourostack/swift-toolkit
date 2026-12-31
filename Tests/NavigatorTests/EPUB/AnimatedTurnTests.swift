@@ -624,6 +624,53 @@ final class AnimatedTurnTests: XCTestCase {
         }
     }
 
+    /// None of the moves waits for the one before it: the page makes them in the order they were asked for.
+    func testScriptsAndTurnsAskedForRightAfterAJumpCountFromIt() throws {
+        for (language, reads) in [("en", ReadiumShared.ReadingProgression.ltr), ("he", .rtl)] {
+            delegate.opened = false
+            let (navigator, spread) = try open(language: language, reads: reads)
+            let scrollView = spread.scrollView
+            let width = scrollView.bounds.width
+            let onward: CGFloat = language == "he" ? -1 : 1
+            let middle = PageLocation.locator(Locator(href: AnyURL(string: "chapter0.html")!, mediaType: .xhtml, locations: .init(progression: 0.6)))
+            var ended = 0
+            func ask(_ move: @escaping @MainActor () async -> Void) {
+                Task { @MainActor in
+                    await move()
+                    ended += 1
+                }
+            }
+            func finish(_ asked: Int) {
+                wait(30) { ended == asked }
+                ended = 0
+                // More than a second: the next jump isn't one right after another.
+                wait(1.5) { false }
+            }
+            func jump(to location: PageLocation) {
+                ask { await spread.go(to: location, animated: false) }
+            }
+            func scrollByScript() {
+                ask { await spread.evaluateScript("window.scrollBy({ left: \(onward * 3 * width), behavior: 'instant' });") }
+            }
+            jump(to: middle)
+            finish(1)
+            let there = scrollView.contentOffset.x
+            for (name, turns, afterAnother) in [("at rest", false, false), ("after another jump", false, true), ("with a turn", true, false)] {
+                jump(to: .start)
+                if !afterAnother { finish(1) }
+                jump(to: middle)
+                if turns {
+                    ask { _ = await spread.go(to: language == "he" ? .left : .right, options: .none) }
+                }
+                scrollByScript()
+                finish(afterAnother || turns ? 3 : 2)
+                XCTAssertEqual(scrollView.contentOffset.x, there + onward * (turns ? 4 : 3) * width, accuracy: 1, "\(language), \(name)")
+            }
+            withExtendedLifetime(navigator) {}
+            window?.isHidden = true
+        }
+    }
+
     /// A book opened partway is put there once its page answers. A turn made before that counts from there, however long
     /// the page is busy.
     func testATurnInABookStillGoingToItsPlaceCountsFromThere() throws {
