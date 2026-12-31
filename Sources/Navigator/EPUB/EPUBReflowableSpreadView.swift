@@ -271,13 +271,13 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     ///
     /// The scroll view follows the page's script a moment late, and then tells
     /// the page where it is. A turn counted before that would be lost, and a
-    /// page moved before that goes back (anyhoo#1679). At most 0.3 s: a page
-    /// out of a window has a scroll view that doesn't follow.
+    /// page moved before that goes back (anyhoo#1679). At most 1 s, and 0.3 s
+    /// out of a window, where the scroll view doesn't follow.
     ///
     /// The page says how it is laid out: a horizontal Japanese book reads right
     /// to left, but its columns go left to right.
     private func placeOnceLanded() async -> Place? {
-        let limit = Date().addingTimeInterval(0.3)
+        let limit = Date().addingTimeInterval(window == nil ? 0.3 : 1)
         while true {
             let result = await evaluateNow("""
             (function () {
@@ -527,6 +527,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             return
         }
 
+        // An animated turn on its way gives way to a newer move.
+        scrollDidEnd()
         nativeScroll.moveStarted(name)
         switch location {
         case let .locator(locator):
@@ -567,6 +569,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// animation to settle before completing.
     private class ScrollAnimationRequest {
         let target: TurnTarget
+        /// The page has been at the target: what moves it from there is newer than the turn.
+        var hasArrived = false
 
         private var continuation: CheckedContinuation<Void, Never>?
 
@@ -635,6 +639,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// finger.
     private func isOver(_ request: ScrollAnimationRequest) -> Bool {
         pendingScrollAnimation !== request
+            || request.hasArrived
             || abs(scrollView.contentOffset.x - request.target.x) < 1
             || scrollView.isDragging
     }
@@ -812,6 +817,9 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
         super.scrollViewDidScroll(scrollView)
         scrolls += 1
+        if let request = pendingScrollAnimation, abs(scrollView.contentOffset.x - request.target.x) < 1 {
+            request.hasArrived = true
+        }
         setNeedsNotifyPagesDidChange()
         noteNativeScroll()
     }

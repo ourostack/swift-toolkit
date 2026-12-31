@@ -231,6 +231,55 @@ final class AnimatedTurnTests: XCTestCase {
         }
     }
 
+    /// A jump made while a turn is on its way is newer than the turn.
+    func testAJumpMadeDuringAnAnimatedTurnWins() throws {
+        for (language, reads) in [("en", ReadiumShared.ReadingProgression.ltr), ("he", .rtl), ("ja", .rtl)] {
+            delegate.opened = false
+            let (navigator, spread) = try open(language: language, reads: reads)
+            let scrollView = spread.scrollView
+            let from = scrollView.contentOffset.x
+            let middle = PageLocation.locator(Locator(href: AnyURL(string: "chapter0.html")!, mediaType: .xhtml, locations: .init(progression: 0.6)))
+            var ended = false
+            Task { @MainActor in
+                await spread.go(to: middle, animated: false)
+                ended = true
+            }
+            wait(30) { ended }
+            wait(1) { false }
+            let there = scrollView.contentOffset.x
+            XCTAssertGreaterThan(abs(there - from), 2 * scrollView.bounds.width, language)
+            ended = false
+            Task { @MainActor in
+                await spread.go(to: .start, animated: false)
+                ended = true
+            }
+            wait(30) { ended }
+            wait(1) { false }
+
+            ended = false
+            var jumped = false
+            let watch = scrollView.observe(\.contentOffset) { _, _ in
+                MainActor.assumeIsolated {
+                    guard !jumped, abs(scrollView.contentOffset.x - from) >= 1 else { return }
+                    jumped = true
+                    Task { @MainActor in await spread.go(to: middle, animated: false) }
+                }
+            }
+            Task { @MainActor in
+                _ = await spread.go(to: language == "he" ? .left : .right, options: .animated)
+                ended = true
+            }
+            wait(30) { ended && jumped }
+            // Longer than the turn keeps after its page.
+            wait(3) { false }
+            watch.invalidate()
+            XCTAssertTrue(jumped, language)
+            XCTAssertEqual(scrollView.contentOffset.x, there, accuracy: 1, language)
+            withExtendedLifetime(navigator) {}
+            window?.isHidden = true
+        }
+    }
+
     /// A jump right after a jump is kept, and the turn after them counts from it.
     func testATurnRightAfterTwoJumpsCountsFromTheSecond() throws {
         for (language, reads) in [("en", ReadiumShared.ReadingProgression.ltr), ("he", .rtl), ("ja", .rtl)] {
