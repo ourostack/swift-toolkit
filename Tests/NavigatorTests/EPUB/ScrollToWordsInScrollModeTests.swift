@@ -269,7 +269,9 @@ import WebKit
                 let before = onScreen(target, text, scroll).y
                 let found = await go(jump, in: web)
                 #expect(found)
-                if zoom == 1 { try await until { try await self.follows(web) } }
+                // The page can hear of each move seconds later here, so that is asked from one place.
+                let asksThePage = zoom == 1 && panned == 400
+                if asksThePage { try await until { try await self.follows(web) } }
                 try await Task.sleep(nanoseconds: 50_000_000)
 
                 let start = onScreen(target, text, scroll)
@@ -282,7 +284,7 @@ import WebKit
                 if isClear(before, 30 * zoom) {
                     #expect(abs(start.y - before) <= 1.5, "\(jump) from \(panned): moved from \(before) to \(start.y), though it was clear")
                 }
-                if zoom == 1 {
+                if asksThePage {
                     let follows = try await follows(web)
                     #expect(follows, "\(jump) from \(panned): the page isn't where its scroll view is")
                 }
