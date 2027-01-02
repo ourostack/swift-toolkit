@@ -28,12 +28,13 @@ import WebKit
 
     /// Runs `jump`, a call to `readium.scrollToId` or `readium.scrollToLocator`. In vertical text it answers where the
     /// line starts, and the page is moved to it, if `isWanted` still says so. True when the target was found, nil if the
-    /// page didn't say (`evaluate` answers nil) or the move isn't wanted any more.
+    /// page didn't say (`evaluate` answers nil) or the move isn't wanted any more. Only tests give `scrollTo`.
     static func run(
         _ jump: String,
         in webView: WKWebView,
         animated: Bool,
         isWanted: () -> Bool = { true },
+        scrollTo: (UIScrollView, CGPoint, Bool) -> Void = { $0.setContentOffset($1, animated: $2) },
         evaluate: (String) async -> Any?
     ) async -> Bool? {
         guard var answer = await evaluate(jump) else { return nil }
@@ -47,7 +48,7 @@ import WebKit
             return (answer as? Bool) ?? false
         }
         guard isWanted() else { return nil }
-        await move.show(in: webView, animated: animated)
+        await move.show(in: webView, animated: animated, scrollTo: scrollTo)
         return true
     }
 
@@ -93,13 +94,13 @@ import WebKit
         return CGPoint(x: min(max(isFromTheRight ? edge - size.width : edge, 0), end.x), y: min(max(y, -insets.top), end.y))
     }
 
-    private func show(in webView: WKWebView, animated: Bool) async {
+    private func show(in webView: WKWebView, animated: Bool, scrollTo: (UIScrollView, CGPoint, Bool) -> Void) async {
         let scrollView = webView.scrollView
         let zoom = scrollView.zoomScale
         let target = offset(
             from: scrollView.contentOffset, in: scrollView.bounds.size, insets: scrollView.contentInset, zoom: zoom
         )
-        scrollView.setContentOffset(target, animated: animated)
+        scrollTo(scrollView, target, animated)
         guard !animated else { return }
 
         // Whoever asked for the jump may ask the page where it is next, and the page learns of the move a moment later.

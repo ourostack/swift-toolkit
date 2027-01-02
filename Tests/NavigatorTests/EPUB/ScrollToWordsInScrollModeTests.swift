@@ -377,23 +377,23 @@ import WebKit
         #expect(abs(start.x) <= 2, "\(start.x) pt from the side the page is read from")
     }
 
-    /// Nothing animates here, without an app, so the page stays at its start. An animated jump ends where any other does.
+    /// A scroll view doesn't animate here, without an app, so this reads where it is asked to go.
     @Test(arguments: Vertical.allCases)
-    func anAnimatedJumpDoesNotLeapToTheWords(text: Vertical) async throws {
+    func anAnimatedJumpIsSentToTheWords(text: Vertical) async throws {
         let (web, loaded) = await load(html: Self.longLines(text))
-        let window = UIWindow(frame: web.frame)
-        window.addSubview(web)
-        window.isHidden = false
-        defer {
-            window.isHidden = true
-            withExtendedLifetime(loaded) {}
-        }
+        defer { withExtendedLifetime(loaded) {} }
         let sized = await NativeSizeSettle.wait(for: web, scroll: true, limit: Self.sizeLimit)
         try #require(sized, "the scroll view never took the page's size")
         let there = try #require(try await starts(text, in: web)["there"])
-        let found = await LineStartMove.run(Self.toAnchor, in: web, animated: true) { try? await web.evaluateJavaScript($0) }
+        var sent: (to: CGPoint, animated: Bool)?
+        let found = await LineStartMove.run(
+            Self.toAnchor, in: web, animated: true, scrollTo: { sent = ($1, $2) }
+        ) { try? await web.evaluateJavaScript($0) }
         #expect(found == true)
-        #expect(abs(onScreen(there, text, web.scrollView).x) > 2, "the jump didn't animate")
+        let move = try #require(sent, "the page wasn't asked to move")
+        #expect(move.animated)
+        let edge = text.isFromTheRight ? there.x - web.scrollView.bounds.width : there.x
+        #expect(abs(move.to.x - edge) <= 2, "sent to \(move.to.x), not \(edge)")
     }
 
     /// The load's move waits for the scroll view's size the way the page scrolls: across, in vertical text.
