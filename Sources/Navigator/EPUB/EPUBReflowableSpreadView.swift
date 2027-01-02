@@ -519,7 +519,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             // A move made before the scroll view has the page's size is undone as the size comes (`NativeSizeSettle`).
             // The start has nowhere to be sent back from.
             if !waitedForNativeSize, !next.location.isStart {
-                let settled = await NativeSizeSettle.wait(for: webView, vertically: viewModel.scroll)
+                let settled = await NativeSizeSettle.wait(for: webView, scroll: viewModel.scroll)
                 guard run == moveRun else { break }
                 waitedForNativeSize = true
                 if !settled {
@@ -879,15 +879,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     /// Scrolls at the tag with ID `tagID`.
     @discardableResult
     private func scroll(toTagID tagID: String, animated: Bool) async -> Bool? {
-        scriptScrolled = true
-        let result = await evaluateScript("readium.scrollToId(\'\(tagID)\', \(animated));")
-        switch result {
-        case let .success(value):
-            return (value as? Bool) ?? false
-        case let .failure(error):
-            log(.error, error)
-            return nil
-        }
+        await scroll(by: "readium.scrollToId(\'\(tagID)\', \(animated));", animated: animated)
     }
 
     /// Scrolls at the snippet matching the given text context.
@@ -896,14 +888,25 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         guard let json = try? locator.jsonString() else {
             return false
         }
+        return await scroll(by: "readium.scrollToLocator(\(json), \(animated));", animated: animated)
+    }
+
+    /// Nil if the page didn't say.
+    private func scroll(by script: String, animated: Bool) async -> Bool? {
         scriptScrolled = true
-        let result = await evaluateScript("readium.scrollToLocator(\(json), \(animated));")
-        switch result {
-        case let .success(value):
-            return (value as? Bool) ?? false
-        case let .failure(error):
-            log(.error, error)
-            return nil
+        let run = moveRun
+        return await LineStartMove.run(
+            script, in: webView, animated: animated,
+            // Cleared meanwhile, the scroll view may be another spread's by now. Loading again, it is the new load's.
+            isWanted: { !self.isCleared && run == self.moveRun }
+        ) { script in
+            switch await self.evaluateScript(script) {
+            case let .success(value):
+                return value
+            case let .failure(error):
+                self.log(.error, error)
+                return nil
+            }
         }
     }
 

@@ -103,7 +103,7 @@ import WebKit
     private func scroll(_ call: String) async throws -> (asked: [String], landed: Int) {
         let (web, loaded) = await load()
         // Scrolled before the scroll view has the page's size, it is sent back to the start now and then (gatefold#1348).
-        let sized = await NativeSizeSettle.wait(for: web, vertically: false, limit: Self.sizeLimit)
+        let sized = await NativeSizeSettle.wait(for: web, scroll: false, limit: Self.sizeLimit)
         #expect(sized, "the scroll view never took the page's size")
         defer { withExtendedLifetime(loaded) {} }
         let laidOut = try #require(try await web.evaluateJavaScript(
@@ -146,7 +146,7 @@ import WebKit
         for round in 1 ... 10 {
             let (web, loaded) = await load(inWindow: true)
             defer { withExtendedLifetime(loaded) {} }
-            let settled = await NativeSizeSettle.wait(for: web, vertically: false, limit: Self.sizeLimit)
+            let settled = await NativeSizeSettle.wait(for: web, scroll: false, limit: Self.sizeLimit)
             #expect(settled, "round \(round): the scroll view never took the page's size")
             _ = try await web.evaluateJavaScript("readium.scrollToId('there', false); true")
             try await Task.sleep(nanoseconds: 300_000_000)
