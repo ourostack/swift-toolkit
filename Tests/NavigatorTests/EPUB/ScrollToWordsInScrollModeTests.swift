@@ -101,7 +101,7 @@ import WebKit
     }
 
     private func go(_ jump: String, in web: WKWebView) async -> Bool {
-        await LineStartMove.run(jump, in: web, animated: false) { try? await web.evaluateJavaScript($0) }
+        await LineStartMove.run(jump, in: web, animated: false) { try? await web.evaluateJavaScript($0) } ?? false
     }
 
     private nonisolated static let toWords =
@@ -151,8 +151,13 @@ import WebKit
             }
         }
 
-        var isFromTheRight: Bool { self == .fromTheRight || self == .fromTheRightUpwards }
-        var isUpwards: Bool { self == .fromTheRightUpwards || self == .fromTheLeftUpwards }
+        var isFromTheRight: Bool {
+            self == .fromTheRight || self == .fromTheRightUpwards
+        }
+
+        var isUpwards: Bool {
+            self == .fromTheRightUpwards || self == .fromTheLeftUpwards
+        }
     }
 
     /// Vertical text with lines of 800 pt on a screen 300 pt high: the page also scrolls up and down. `low` starts 500 pt
@@ -277,7 +282,7 @@ import WebKit
                     #expect(abs(start.y - before) <= 1.5, "\(jump) from \(panned): moved from \(before) to \(start.y), though it was clear")
                 }
                 if zoom == 1 {
-                    let follows = try await self.follows(web)
+                    let follows = try await follows(web)
                     #expect(follows, "\(jump) from \(panned): the page isn't where its scroll view is")
                 }
             }
@@ -378,7 +383,7 @@ import WebKit
         try #require(sized, "the scroll view never took the page's size")
         let there = try #require(try await starts(text, in: web)["there"])
         let found = await LineStartMove.run(Self.toAnchor, in: web, animated: true) { try? await web.evaluateJavaScript($0) }
-        #expect(found)
+        #expect(found == true)
         #expect(abs(onScreen(there, text, web.scrollView).x) > 2, "the jump didn't animate")
         try await until { abs(self.onScreen(there, text, web.scrollView).x) <= 2 }
         let start = onScreen(there, text, web.scrollView)
@@ -402,7 +407,7 @@ import WebKit
     }
 
     @Test(arguments: Text.allCases)
-    func aPageOfOneScreenIsNotWaitedFor(text: Text) async throws {
+    func aPageOfOneScreenIsNotWaitedFor(text: Text) async {
         let html = "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"/>"
             + "<style>:root { writing-mode: \(text.rawValue); } body { margin: 0; }</style></head><body>Words</body></html>"
         let (web, loaded) = await load(html: html)

@@ -27,17 +27,26 @@ import WebKit
     let originX: CGFloat
 
     /// Runs `jump`, a call to `readium.scrollToId` or `readium.scrollToLocator`. In vertical text it answers where the
-    /// line starts, and the page is moved to it. True when the target was found.
-    static func run(_ jump: String, in webView: WKWebView, animated: Bool, evaluate: (String) async -> Any?) async -> Bool {
-        var answer = await evaluate(jump)
-        if let move = LineStartMove(answer), !move.isPageSize(of: webView.scrollView) {
+    /// line starts, and the page is moved to it, if `isWanted` still says so. True when the target was found, nil if the
+    /// page didn't say (`evaluate` answers nil) or the move isn't wanted any more.
+    static func run(
+        _ jump: String,
+        in webView: WKWebView,
+        animated: Bool,
+        isWanted: () -> Bool = { true },
+        evaluate: (String) async -> Any?
+    ) async -> Bool? {
+        guard var answer = await evaluate(jump) else { return nil }
+        if let move = LineStartMove(answer), isWanted(), !move.isPageSize(of: webView.scrollView) {
             // WebKit sends the page's new size later than the script sees it.
             await NativeSizeSettle.wait(for: webView, scroll: true)
-            answer = await evaluate(jump)
+            guard isWanted(), let again = await evaluate(jump) else { return nil }
+            answer = again
         }
         guard let move = LineStartMove(answer) else {
             return (answer as? Bool) ?? false
         }
+        guard isWanted() else { return nil }
         await move.show(in: webView, animated: animated)
         return true
     }

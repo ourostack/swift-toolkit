@@ -106,6 +106,10 @@ class EPUBSpreadView: UIView, Loggable, PageView {
 
     private var spreadLoadTask: Task<Void, Never>?
 
+    /// Whether the spread's script has ever said it had loaded: a document that begins after that is another load.
+    /// `isSpreadLoaded` comes later, with the task that takes the load in.
+    private var hasSaidItLoaded = false
+
     required init(
         viewModel: EPUBNavigatorViewModel,
         spread: EPUBSpread,
@@ -257,6 +261,26 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     /// whether WebKit stopped it; nil until it reached the server.
     var documentServe: DocumentServe? {
         viewModel.server.documentServe(in: webView)
+    }
+
+    /// Whether a new document has been asked for and hasn't begun to arrive.
+    private var awaitsNewDocument = false
+    private var newDocumentsAsked = 0
+
+    private func newDocumentWasAsked() {
+        awaitsNewDocument = true
+        newDocumentsAsked += 1
+    }
+
+    /// A document stopped loading with an error. WebKit stops one for the next too, and says so just before it says that
+    /// the next was asked for. What the page is asked here it answers after both.
+    private func documentDidStop() {
+        guard !awaitsNewDocument, !isCleared else { return }
+        let asked = newDocumentsAsked
+        webView.evaluateJavaScript("true") { [weak self] _, _ in
+            guard let self, !isCleared, asked == newDocumentsAsked else { return }
+            spreadDidFailToLoad()
+        }
     }
 
     /// Called when the spread view is removed from the view hierarchy, to
@@ -595,20 +619,42 @@ class EPUBSpreadView: UIView, Loggable, PageView {
             trace("spread \(spread.first.link.href) lost its load messages (losesSpreadLoadMessages)")
             return
         }
+        hasSaidItLoaded = true
         spreadLoadTask?.cancel()
         spreadLoadTask = Task { @MainActor in
+            // Another load began before this task did.
+            guard !Task.isCancelled else { return }
             isSpreadLoaded = true
             loadDid(.loaded)
             applySettings()
             await spreadDidLoad()
+            // The document loaded again meanwhile, and that load shows it, once it has moved.
+            guard !Task.isCancelled else { return }
             await delegate?.spreadViewDidLoad(self)
+            guard !Task.isCancelled else { return }
             onSpreadLoadedCallbacks.complete()
             showSpread()
         }
     }
 
+    /// The load under way doesn't show the spread: a newer one will.
+    func dropLoad() {
+        spreadLoadTask?.cancel()
+    }
+
+    /// The document stopped partway and won't say it has loaded: what there is of it is the spread.
+    func loadStoppedPartway() {
+        spreadDidLoad([:])
+    }
+
     /// To be overriden to customize the behavior after the spread is loaded.
     func spreadDidLoad() async {}
+
+    /// Called when the document of a loaded spread begins to load again (a script of its own can reload it).
+    func spreadWillLoadAgain() {}
+
+    /// Called when the spread's document stopped loading with an error, and no other is on its way.
+    func spreadDidFailToLoad() {}
 
     /// Tells the delegate the spread's load moved on. Nothing more is told once the spread is cleared.
     func loadDid(_ event: EPUBNavigatorViewController.SpreadLoadEvent) {
@@ -848,6 +894,14 @@ extension EPUBSpreadView: WKScriptMessageHandler {
         guard !awaitsOwnCommit, let handler = JSMessages[message.name] else {
             return
         }
+        // The scripts run in the resource's embedded frames too. One that loads late isn't the spread loading again,
+        // which would take the page back to where it was opened.
+        if message.name == "spreadLoaded", !message.frameInfo.isMainFrame {
+            return
+        }
+        if message.name == "spreadLoadStarted", message.frameInfo.isMainFrame, hasSaidItLoaded {
+            spreadWillLoadAgain()
+        }
         handler(message.body)
     }
 }
@@ -856,12 +910,19 @@ extension EPUBSpreadView: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         log(.error, error)
         ownLoadState.didFail(navigation)
+        documentDidStop()
         if navigation === ownLoad { loadDid(.failed) }
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        newDocumentWasAsked()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         log(.error, error)
         ownLoadState.didFail(navigation)
+        awaitsNewDocument = false
+        documentDidStop()
         if navigation === ownLoad { loadDid(.failed) }
     }
 
@@ -871,6 +932,7 @@ extension EPUBSpreadView: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         ownLoadState.didCommit(navigation)
+        awaitsNewDocument = false
         if navigation === ownLoad {
             awaitsOwnCommit = false
         }
