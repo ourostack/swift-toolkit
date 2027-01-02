@@ -52,7 +52,8 @@ jobs:
       # xcbeautify names a failed Swift Testing test but leaves out what it expected and its message.
       - name: Why tests failed
         if: failure()
-        run: grep -E "recorded an issue|↳|: error:" "$RUNNER_TEMP/test.log" | cut -c1-600 | head -400 || true
+        run: |
+          grep -E "recorded an issue|↳|: error:" "$RUNNER_TEMP/test.log" | cut -c1-600 | head -400 || true
       - name: Print Swift package versions
         run: |
           jq -r '.pins[] | "\(.identity): \(.state.version)"' Package.resolved
