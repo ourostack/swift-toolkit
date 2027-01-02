@@ -34,7 +34,7 @@ import WebKit
         in webView: WKWebView,
         animated: Bool,
         isWanted: () -> Bool = { true },
-        scrollTo: (UIScrollView, CGPoint, Bool) -> Void = { $0.setContentOffset($1, animated: $2) },
+        scrollTo: @MainActor (UIScrollView, CGPoint, Bool) -> Void = { $0.setContentOffset($1, animated: $2) },
         evaluate: (String) async -> Any?
     ) async -> Bool? {
         guard var answer = await evaluate(jump) else { return nil }
@@ -94,7 +94,7 @@ import WebKit
         return CGPoint(x: min(max(isFromTheRight ? edge - size.width : edge, 0), end.x), y: min(max(y, -insets.top), end.y))
     }
 
-    private func show(in webView: WKWebView, animated: Bool, scrollTo: (UIScrollView, CGPoint, Bool) -> Void) async {
+    private func show(in webView: WKWebView, animated: Bool, scrollTo: @MainActor (UIScrollView, CGPoint, Bool) -> Void) async {
         let scrollView = webView.scrollView
         let zoom = scrollView.zoomScale
         let target = offset(
