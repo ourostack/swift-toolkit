@@ -309,10 +309,18 @@ function lineStart(target, rect) {
       : margin("margin-top") - root.top);
 
   // A range can start with an empty box at the end of the line before.
-  const line =
-    Array.from(lines).find((l) => l.width && l.height) || lines[0] || rect;
-  const start = Math.min(line.height, 24);
-  const top = upwards ? line.bottom - start : line.top;
+  const boxes = Array.from(lines).filter((l) => l.width && l.height);
+  const first = boxes[0] || lines[0] || rect;
+  // Words that run against the line are drawn in several boxes, the first not
+  // always the one at the line's start.
+  const line = boxes.filter((l) => {
+    const middle = (l.left + l.right) / 2;
+    return middle > first.left && middle < first.right;
+  });
+  const lineTop = Math.min(first.top, ...line.map((l) => l.top));
+  const lineBottom = Math.max(first.bottom, ...line.map((l) => l.bottom));
+  const start = Math.min(lineBottom - lineTop, 24);
+  const top = upwards ? lineBottom - start : lineTop;
   return {
     edge: x + (fromTheRight ? rect.right : rect.left),
     fromTheRight: fromTheRight,

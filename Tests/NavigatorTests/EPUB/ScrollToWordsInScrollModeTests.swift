@@ -165,7 +165,7 @@ import WebKit
     private static func longLines(_ text: Vertical) -> String {
         let blocks = (0 ..< 10).map { block -> String in
             switch block {
-            case 3: return "<div><a id=\"mark\"></a><i id=\"beside\">x</i><span id=\"gone\" style=\"display: none\">hidden words</span></div>"
+            case 3: return "<div><a id=\"mark\"></a><i id=\"beside\">\(text.isUpwards ? "א" : "x")</i><span id=\"gone\" style=\"display: none\">hidden words</span></div>"
             case 5: return "<div id=\"there\">Netherfield is let at last.</div>"
             case 7: return "<div><p style=\"margin: 0; padding-inline-start: 500px\">Low <b id=\"low\">Longbourn</b></p></div>"
             case 8: return "<div><p style=\"margin: 0; padding-inline-start: 220px\"><b id=\"near\">Meryton</b></p></div>"
@@ -290,17 +290,22 @@ import WebKit
         #expect(abs(scroll.zoomScale - zoom) < 0.01, "the page's zoom became \(scroll.zoomScale)")
     }
 
-    /// Whether the page and its scroll view agree where it is.
+    /// Whether the page and its scroll view agree where it is. Resting past its top or its end, the page can say it is at it.
     private func follows(_ web: WKWebView) async throws -> Bool {
         let at = try #require(try await web.evaluateJavaScript("""
         (() => {
-          const e = document.scrollingElement;
-          const right = window.getComputedStyle(document.documentElement).writingMode == "vertical-rl";
-          return [window.scrollX + (right ? e.scrollWidth - e.clientWidth : 0), document.documentElement.getBoundingClientRect().top];
+          const e = document.scrollingElement, style = window.getComputedStyle(document.documentElement);
+          const right = style.writingMode == "vertical-rl";
+          const up = style.writingMode.startsWith("vertical") && style.direction == "rtl";
+          return [
+            window.scrollX + (right ? e.scrollWidth - e.clientWidth : 0),
+            window.scrollY + (up ? e.scrollHeight - e.clientHeight : 0),
+          ];
         })()
-        """) as? [NSNumber])
-        let offset = web.scrollView.contentOffset
-        return abs(CGFloat(at[0].doubleValue) - offset.x) < 1.5 && abs(CGFloat(at[1].doubleValue) + offset.y) < 1.5
+        """) as? [NSNumber]).map { CGFloat($0.doubleValue) }
+        let scroll = web.scrollView, offset = scroll.contentOffset
+        let end = max(0, scroll.contentSize.height - scroll.bounds.height)
+        return abs(at[0] - offset.x) < 1.5 && abs(min(max(at[1], 0), end) - min(max(offset.y, 0), end)) < 1.5
     }
 
     private func until(_ done: () async throws -> Bool) async throws {
@@ -363,7 +368,7 @@ import WebKit
         try await until { try await self.follows(web) }
         await settle(web)
         let agrees = try await follows(web)
-        #expect(agrees, "the page isn't where its scroll view is")
+        #expect(agrees, "the page isn't where its scroll view is: \(scroll.contentOffset) of \(scroll.contentSize)")
         let start = onScreen(there, text, scroll)
         #expect(abs(start.x) <= 2, "\(start.x) pt from the side the page is read from")
     }
